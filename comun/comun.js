@@ -1,0 +1,523 @@
+/*
+ * CIGAA · comun/comun.js · Núcleo de la app (transversal)
+ * --------------------------------------------------------
+ * - Almacen: IndexedDB del dispositivo (sesiones por usuario y registros pendientes).
+ * - Puerta: conexión con Google (Apps Script) por postMessage, en sus dos modos.
+ * - Sesion: sesión activa del dispositivo y su vigencia sin conexión.
+ * - Interfaz: encabezado, menú, vistas, pie, sincronización, mensajes.
+ * Cada capítulo registra sus pantallas con CIGAA.registrarVista(id, {titulo, alMostrar}).
+ */
+(function () {
+  'use strict';
+  const CONF = window.CIGAA_CONFIG;
+  const $ = id => document.getElementById(id);
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
+
+  const ICONOS = {
+    inicio: '<path d="M3 11 12 4l9 7v9H3z"/>',
+    camion: '<path d="M3 7h11v10H3zM14 10h4l3 3v4h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
+    usuarios: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M17 11a3 3 0 1 0 0-6M22 21a6 6 0 0 0-4-5.6"/>',
+    clave: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    caja: '<path d="M4 7l8-4 8 4v10l-8 4-8-4z"/><path d="M4 7l8 4 8-4M12 11v10"/>'
+  };
+  const icono = nombre => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (ICONOS[nombre] || ICONOS.caja) + '</svg>';
+
+  // ============================================================
+  // ALMACÉN EN EL DISPOSITIVO (IndexedDB)
+  // ============================================================
+  const Almacen = {
+    db: null,
+    abrir() {
+      if (this.db) return Promise.resolve(this.db);
+      return new Promise((ok, falla) => {
+        const req = indexedDB.open('cigaa', 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          db.createObjectStore('sesiones', { keyPath: 'dni' });     // una por usuario del dispositivo
+          db.createObjectStore('estado', { keyPath: 'clave' });     // usuario activo, dispositivo
+          const p = db.createObjectStore('pendientes', { keyPath: 'id' });
+          p.createIndex('dni', 'dni', { unique: false });
+        };
+        req.onsuccess = () => { this.db = req.result; ok(this.db); };
+        req.onerror = () => falla(req.error);
+      });
+    },
+    async op(store, modo, fn) {
+      const db = await this.abrir();
+      return new Promise((ok, falla) => {
+        const tx = db.transaction(store, modo);
+        const r = fn(tx.objectStore(store));
+        tx.oncomplete = () => ok(r && 'result' in r ? r.result : undefined);
+        tx.onerror = () => falla(tx.error);
+        tx.onabort = () => falla(tx.error);
+      });
+    },
+    leer(store, clave) { return this.op(store, 'readonly', s => s.get(clave)); },
+    guardar(store, valor) { return this.op(store, 'readwrite', s => s.put(valor)); },
+    borrar(store, clave) { return this.op(store, 'readwrite', s => s.delete(clave)); },
+    porDni(store, dni) { return this.op(store, 'readonly', s => s.index('dni').getAll(dni)); }
+  };
+
+  // ============================================================
+  // REGISTROS PENDIENTES DE SINCRONIZAR (los generan los capítulos operativos)
+  // ============================================================
+  const Pendientes = {
+    async agregar(tipo, datos) {
+      const s = Sesion.actual;
+      if (!s) throw new Error('No hay sesión activa.');
+      const item = { id: crypto.randomUUID(), dni: s.dni, tipo: tipo, datos: datos, creado: new Date().toISOString(), estado: 'PENDIENTE', error: '' };
+      await Almacen.guardar('pendientes', item);
+      Interfaz.pintarPendientes();
+      return item;
+    },
+    lista(dni) { return Almacen.porDni('pendientes', dni || (Sesion.actual && Sesion.actual.dni)).then(l => l || []); },
+    async contar() { return Sesion.actual ? (await this.lista()).length : 0; }
+  };
+
+  // ============================================================
+  // PUERTA: conexión con Google (Apps Script)
+  // ============================================================
+  const Puerta = {
+    modo: null,          // 'app' (la app abre la Puerta) o 'directo' (la Puerta abrió la app)
+    destino: null,       // ventana de la Puerta que responde (iframe de Google)
+    origen: null,        // origen exacto de esa ventana
+    nonce: '',
+    popup: null,         // pestaña abierta por la app (modo app)
+    listo: null,         // promesa: Puerta conectada
+    alListo: null,
+    pendientes: new Map(),
+
+    /** Modo directo: la app fue abierta por la Puerta de Google. */
+    detectarDirecto() {
+      const q = new URLSearchParams(location.search);
+      let n = q.get('n'), po = q.get('po');
+      if (n && po) sessionStorage.setItem('cigaa_puerta', JSON.stringify({ n: n, po: po }));
+      else { const g = JSON.parse(sessionStorage.getItem('cigaa_puerta') || 'null'); if (g) { n = g.n; po = g.po; } }
+      if (q.has('n')) history.replaceState(null, '', location.pathname);
+      if (!window.opener || !n || !po || !ORIGEN_PUERTA.test(po) || !/^[A-Za-z0-9]{16,64}$/.test(n)) return;
+      this.modo = 'directo';
+      this.nonce = n;
+      this.destino = window.opener;
+      this.origen = po;
+      this.prepararEspera();
+      try { this.destino.postMessage({ tipo: 'CIGAA_HOLA', n: n }, po); } catch (e) { this.modo = null; }
+    },
+
+    prepararEspera() {
+      this.listo = new Promise((ok) => { this.alListo = ok; });
+    },
+
+    conectado() {
+      if (this.modo === 'directo') return this.destino && !this.destino.closed;
+      return this.popup && !this.popup.closed && this.origen;
+    },
+
+    /**
+     * Abre (o reutiliza) la conexión. DEBE llamarse directamente dentro del clic del usuario,
+     * porque Chrome solo permite abrir pestañas como respuesta a un toque.
+     */
+    abrir() {
+      if (this.modo === 'directo') {
+        if (!this.destino || this.destino.closed) return Promise.reject(new Error('PUERTA: Se cerró la pestaña de Google que conecta CIGAA. Ábrala de nuevo desde la dirección de CIGAA.'));
+        return this.listo;
+      }
+      if (this.conectado()) return this.listo;
+      if (!CONF.URL_PUERTA || CONF.URL_PUERTA.indexOf('http') !== 0) return Promise.reject(new Error('PUERTA: Falta configurar la dirección de Google (comun/config.js).'));
+      const azar = new Uint8Array(16);
+      crypto.getRandomValues(azar);
+      this.nonce = Array.from(azar, b => ('0' + b.toString(16)).slice(-2)).join('');
+      this.modo = 'app';
+      this.origen = null;
+      this.destino = null;
+      this.prepararEspera();
+      const url = CONF.URL_PUERTA + (CONF.URL_PUERTA.indexOf('?') === -1 ? '?' : '&') +
+        'modo=app&n=' + this.nonce + '&ao=' + encodeURIComponent(location.origin);
+      this.popup = window.open(url, 'cigaa_puerta');
+      if (!this.popup) return Promise.reject(new Error('PUERTA: Chrome bloqueó la ventana de Google. Permita las ventanas emergentes para CIGAA e intente de nuevo.'));
+      const espera = this.listo;
+      return new Promise((ok, falla) => {
+        const limite = setTimeout(() => falla(new Error('PUERTA: Google no respondió. Revise la conexión o abra CIGAA desde la dirección de Google.')), 180000);
+        const vigila = setInterval(() => {
+          if (this.popup && this.popup.closed && !this.origen) { clearInterval(vigila); clearTimeout(limite); falla(new Error('PUERTA: Se cerró la ventana de Google antes de conectar. Si vuelve a pasar, entre a CIGAA por la dirección de Google (la que termina en /exec) y toque «Abrir CIGAA».')); }
+        }, 700);
+        espera.then(() => { clearTimeout(limite); clearInterval(vigila); ok(); });
+      });
+    },
+
+    llamar(fn, ...args) {
+      return new Promise((ok, falla) => {
+        if (!this.destino) return falla(new Error('PUERTA: Sin conexión con Google.'));
+        const id = crypto.randomUUID();
+        const limite = setTimeout(() => { this.pendientes.delete(id); falla(new Error('PUERTA: Google tardó demasiado en responder. Intente de nuevo.')); }, 120000);
+        this.pendientes.set(id, { ok: ok, falla: falla, limite: limite });
+        try {
+          this.destino.postMessage({ tipo: 'CIGAA_SOLICITUD', n: this.nonce, id: id, fn: fn, args: args }, this.origen);
+        } catch (e) {
+          clearTimeout(limite); this.pendientes.delete(id);
+          falla(new Error('PUERTA: Se perdió la conexión con Google.'));
+        }
+      });
+    },
+
+    /** Modo app: cierra la pestaña de Google al terminar. */
+    cerrar() {
+      if (this.modo !== 'app') return;
+      try { if (this.destino) this.destino.postMessage({ tipo: 'CIGAA_CERRAR', n: this.nonce }, this.origen); } catch (e) { /* ya cerrada */ }
+      try { if (this.popup && !this.popup.closed) this.popup.close(); } catch (e) { /* sin acción */ }
+      this.popup = null; this.destino = null; this.origen = null; this.modo = null;
+    },
+
+    alMensaje(e) {
+      if (!ORIGEN_PUERTA.test(e.origin)) return;
+      const m = e.data || {};
+      if (!m || m.n !== this.nonce) return;
+      if (m.tipo === 'CIGAA_PUERTA_LISTA') {
+        if (this.modo === 'directo' && e.source !== this.destino) return;
+        this.destino = e.source;
+        this.origen = e.origin;
+        if (this.alListo) this.alListo();
+      } else if (m.tipo === 'CIGAA_RESPUESTA') {
+        if (e.source !== this.destino) return;
+        const p = this.pendientes.get(m.id);
+        if (!p) return;
+        clearTimeout(p.limite);
+        this.pendientes.delete(m.id);
+        if (m.ok) p.ok(m.resultado); else p.falla(new Error(m.error || 'Error en Google.'));
+      }
+    }
+  };
+  window.addEventListener('message', e => Puerta.alMensaje(e));
+
+  /**
+   * Ejecuta trabajo con Google. Llamar DENTRO del clic del usuario.
+   * trabajo(llamar) recibe la función llamar(fn, ...args).
+   */
+  function conGoogle(trabajo, opciones) {
+    opciones = opciones || {};
+    if (!navigator.onLine) return Promise.reject(error_('SINRED', 'Necesita conexión a internet para esta acción.'));
+    const apertura = Puerta.abrir();               // síncrono dentro del clic
+    mostrarConectando(true, opciones.texto);
+    const aviso = setTimeout(() => mostrarConectando(true, 'Si se abrió una pestaña de Google que pide iniciar sesión, complete el ingreso con la cuenta del CEDI.'), 8000);
+    return apertura
+      .then(() => trabajo((fn, ...args) => Puerta.llamar(fn, ...args)))
+      .then(r => r, err => { throw normalizarError_(err); })
+      .finally(() => { clearTimeout(aviso); mostrarConectando(false); Puerta.cerrar(); });
+  }
+
+  function error_(tipo, mensaje) { const e = new Error(mensaje); e.tipo = tipo; return e; }
+
+  /** Convierte «TIPO: mensaje» del servidor en error con tipo. */
+  function normalizarError_(err) {
+    if (err && err.tipo) return err;
+    const texto = String((err && err.message) || err || 'Error desconocido.');
+    const m = texto.match(/^(SESION|CLAVE|PERMISO|CUENTA|DATOS|PUERTA): ?([\s\S]*)$/);
+    return m ? error_(m[1], m[2]) : error_('OTRO', texto);
+  }
+
+  // ============================================================
+  // SESIÓN DEL DISPOSITIVO
+  // ============================================================
+  const Sesion = {
+    actual: null,   // { dni, token, contexto, expira, ultimaSinc }
+
+    async cargar() {
+      const activa = await Almacen.leer('estado', 'activa');
+      if (!activa) return null;
+      const s = await Almacen.leer('sesiones', activa.dni);
+      if (!s || !s.token) return null;
+      if (s.expira <= Date.now()) return { vencida: true, dni: s.dni };
+      this.actual = s;
+      return s;
+    },
+
+    /** Guarda la sesión que entregó Google (respuesta de ingreso o de sincronizar). */
+    async guardar(token, contexto) {
+      const desfase = Date.now() - (contexto.horaServidor || Date.now());
+      const tope = Date.now() + CONF.HORAS_SIN_CONEXION * 3600000;
+      const expira = Math.min((contexto.expiraSinConexion || tope) + desfase, tope);
+      const previa = this.actual && this.actual.dni === contexto.dni ? this.actual : await Almacen.leer('sesiones', contexto.dni);
+      this.actual = { dni: contexto.dni, token: token, contexto: contexto, expira: expira, ultimaSinc: (previa && previa.ultimaSinc) || null };
+      await Almacen.guardar('sesiones', this.actual);
+      await Almacen.guardar('estado', { clave: 'activa', dni: contexto.dni });
+      return this.actual;
+    },
+
+    async actualizarContexto(contexto, sincronizo) {
+      if (!this.actual) return;
+      await this.guardar(this.actual.token, contexto);
+      if (sincronizo) {
+        this.actual.ultimaSinc = Date.now();
+        await Almacen.guardar('sesiones', this.actual);
+      }
+    },
+
+    /** Cierra la sesión en el dispositivo. Los registros pendientes NO se borran. */
+    async cerrarLocal() {
+      if (this.actual) await Almacen.borrar('sesiones', this.actual.dni);
+      await Almacen.borrar('estado', 'activa');
+      this.actual = null;
+    }
+  };
+
+  // ============================================================
+  // INTERFAZ
+  // ============================================================
+  const vistas = {};
+  let vistaActual = null;
+
+  const Interfaz = {
+    armar() {
+      const c = Sesion.actual.contexto;
+      $('pantallaAcceso').hidden = true;
+      $('pantallaApp').hidden = false;
+      $('avatar').textContent = iniciales_(c.nombre);
+      $('nombreUsuario').textContent = c.nombre;
+      $('rolUsuario').textContent = c.nombreRol;
+      $('menuNombre').textContent = c.nombre;
+      $('menuRol').textContent = c.nombreRol;
+      this.pintarCedis();
+      this.pintarMenu();
+      this.pintarInicio();
+      this.pintarConexion();
+      this.pintarPendientes();
+      if (localStorage.getItem('cigaa_menu') === 'contraido') document.body.classList.add('menu-contraido');
+      this.mostrarVista(vistaActual && vistas[vistaActual] ? vistaActual : 'inicio');
+    },
+
+    pintarCedis() {
+      const c = Sesion.actual.contexto;
+      const html = c.cedis.map(x => '<option value="' + esc(x.id) + '">' + esc(x.nombre) + '</option>').join('');
+      ['selectorCedi', 'selectorCediMovil'].forEach(id => { $(id).innerHTML = html; $(id).value = c.cedi; $(id).disabled = c.cedis.length < 2; });
+    },
+
+    pintarMenu() {
+      const menu = Sesion.actual.contexto.menu;
+      let grupo = null;
+      $('menuItems').innerHTML = menu.map(m => {
+        let h = '';
+        if (m.grupo && m.grupo !== grupo) { h += '<h6>' + esc(m.grupo) + '</h6>'; grupo = m.grupo; }
+        return h + '<button type="button" class="item' + (m.listo ? '' : ' off') + '" data-vista="' + esc(m.id) + '" title="' + esc(m.titulo) + '">' +
+          icono(m.icono) + '<span class="txt">' + esc(m.titulo) + '</span>' + (m.listo ? '' : '<small class="nota">' + esc(m.nota) + '</small>') + '</button>';
+      }).join('');
+    },
+
+    pintarInicio() {
+      const c = Sesion.actual.contexto;
+      const h = new Date().getHours();
+      $('saludo').textContent = (h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches') + ', ' + primerNombre_(c.nombre);
+      $('saludoSub').textContent = 'Estos son los módulos que tiene autorizados en ' + c.nombreCedi + '.';
+      const tarjetas = c.menu.filter(m => m.id !== 'inicio').map(m =>
+        '<button type="button" class="mod' + (m.listo ? '' : ' off') + '" data-vista="' + esc(m.id) + '"><div class="ic">' + icono(m.icono) + '</div><b>' +
+        esc(m.titulo) + '</b><span>' + esc(m.listo ? m.descripcion : 'Disponible en ' + m.nota.toLowerCase().replace('capítulo', 'el capítulo').replace('entrega', 'la entrega')) + '</span></button>');
+      tarjetas.push('<button type="button" class="mod solo-movil-flex" data-vista="clave"><div class="ic">' + icono('clave') + '</div><b>Cambiar contraseña</b><span>Requiere conexión</span></button>');
+      $('tarjetasModulos').innerHTML = tarjetas.join('');
+    },
+
+    mostrarVista(id) {
+      const item = (Sesion.actual.contexto.menu || []).find(m => m.id === id);
+      if (item && !item.listo) return toast(item.titulo + ': disponible en ' + item.nota + '.');
+      if (!vistas[id]) return;
+      document.querySelectorAll('.vista').forEach(v => { v.hidden = v.id !== 'vista-' + id; });
+      document.querySelectorAll('.menu .item[data-vista]').forEach(b => b.classList.toggle('on', b.dataset.vista === id));
+      $('tituloVista').textContent = '· ' + vistas[id].titulo;
+      vistaActual = id;
+      document.body.classList.remove('menu-abierto');
+      if (vistas[id].alMostrar) vistas[id].alMostrar();
+    },
+
+    pintarConexion() {
+      const en = navigator.onLine;
+      $('chipConexion').classList.toggle('off', !en);
+      $('chipConexion').lastElementChild.textContent = en ? 'Con conexión' : 'Sin conexión';
+      $('puntoAcceso').classList.toggle('off', !en);
+      $('textoAcceso').textContent = (en ? 'Con conexión' : 'Sin conexión') + ' · Versión ' + CONF.VERSION;
+      this.pintarPie();
+    },
+
+    async pintarPendientes() {
+      if (!Sesion.actual) return;
+      const n = await Pendientes.contar();
+      $('badgePendientes').hidden = !n;
+      $('badgePendientes').textContent = n;
+      const u = Sesion.actual.ultimaSinc;
+      $('ultimaSinc').textContent = u ? 'Última: ' + hora_(u) : 'Sin sincronizar';
+      this.pintarPie(n);
+    },
+
+    pintarPie(n) {
+      if (!Sesion.actual) return;
+      if (n === undefined) n = Number($('badgePendientes').textContent) || 0;
+      const en = navigator.onLine;
+      const hasta = hora_(Sesion.actual.expira);
+      $('pieIzq').textContent = 'CIGAA – Control Interno de Gestión de Almacenamiento Alpina · Versión ' + CONF.VERSION;
+      $('pieDer').innerHTML = '<i class="' + (en ? '' : 'off') + '"></i><span>' +
+        (en ? '<span class="largo">Puede trabajar sin conexión hasta </span><span class="solo-corto">Sesión hasta </span>' : 'Sesión sin conexión hasta ') +
+        '<b>' + esc(hasta) + '</b><span class="sep2"> | </span><b>' + n + '</b> pendientes<span class="largo"> por sincronizar</span></span>';
+    }
+  };
+
+  // ---------- eventos de la interfaz ----------
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-vista]');
+    if (b && Sesion.actual && $('pantallaApp').contains(b)) Interfaz.mostrarVista(b.dataset.vista);
+  });
+
+  $('btnMenu').addEventListener('click', () => {
+    if (window.matchMedia('(max-width: 900px)').matches) document.body.classList.toggle('menu-abierto');
+    else {
+      const c = document.body.classList.toggle('menu-contraido');
+      localStorage.setItem('cigaa_menu', c ? 'contraido' : 'abierto');
+    }
+  });
+  $('capaMenu').addEventListener('click', () => document.body.classList.remove('menu-abierto'));
+
+  ['selectorCedi', 'selectorCediMovil'].forEach(id => $(id).addEventListener('change', e => {
+    const cedi = e.target.value;
+    const anterior = Sesion.actual.contexto.cedi;
+    conGoogle(llamar => llamar('comunCambiarCedi', Sesion.actual.token, cedi), { texto: 'Cambiando de CEDI…' })
+      .then(async ctx => { await Sesion.actualizarContexto(ctx); Interfaz.armar(); toast('CEDI activo: ' + ctx.nombreCedi); })
+      .catch(err => { e.target.value = anterior; manejarError(err); });
+  }));
+
+  $('btnSincronizar').addEventListener('click', () => sincronizar());
+
+  window.addEventListener('online', () => Interfaz.pintarConexion());
+  window.addEventListener('offline', () => Interfaz.pintarConexion());
+  document.querySelectorAll('[data-ojo]').forEach(b => b.addEventListener('click', () => {
+    const i = $(b.dataset.ojo);
+    i.type = i.type === 'password' ? 'text' : 'password';
+    b.textContent = i.type === 'password' ? 'Mostrar' : 'Ocultar';
+  }));
+  document.querySelectorAll('[data-ojo]').forEach(b => $(b.dataset.ojo).setAttribute('data-con-ojo', ''));
+  setInterval(() => { if (Sesion.actual) { verificarVigencia(); Interfaz.pintarPie(); } }, 60000);
+
+  // ============================================================
+  // SINCRONIZAR
+  // ============================================================
+  async function sincronizar() {
+    if (!Sesion.actual) return;
+    const boton = $('btnSincronizar');
+    if (boton.classList.contains('girando')) return;
+    boton.classList.add('girando');
+    let lote = [];
+    try {
+      // conGoogle se llama de inmediato (mismo toque); el lote se arma mientras Google conecta.
+      const r = await conGoogle(async llamar => {
+        lote = (await Pendientes.lista().catch(() => [])).map(p => ({ id: p.id, tipo: p.tipo, datos: p.datos, creado: p.creado }));
+        return llamar('comunSincronizar', Sesion.actual.token, lote);
+      }, { texto: 'Sincronizando con Google…' });
+      let revisar = 0, errores = 0;
+      for (const res of r.resultados || []) {
+        if (res.estado === 'CONFIRMADO' || res.estado === 'DUPLICADO' || res.estado === 'REVISAR') {
+          if (res.estado === 'REVISAR') revisar++;
+          await Almacen.borrar('pendientes', res.id);
+        } else {
+          errores++;
+          const p = await Almacen.leer('pendientes', res.id);
+          if (p) { p.estado = 'ERROR'; p.error = res.mensaje || ''; await Almacen.guardar('pendientes', p); }
+        }
+      }
+      await Sesion.actualizarContexto(r.contexto, true);
+      Interfaz.armar();
+      toast(lote.length ? (lote.length - errores) + ' registro(s) sincronizados' + (revisar ? ' (' + revisar + ' para revisar)' : '') + (errores ? '; ' + errores + ' con error' : '') : 'Sincronizado. Su sesión se renovó.');
+    } catch (err) {
+      manejarError(err);
+    } finally {
+      boton.classList.remove('girando');
+    }
+  }
+
+  // ============================================================
+  // ERRORES, MENSAJES Y VIGENCIA
+  // ============================================================
+  function manejarError(err) {
+    err = normalizarError_(err);
+    if (err.tipo === 'SESION') {
+      Sesion.cerrarLocal().then(() => window.CIGAA.acceso.mostrarIngreso(err.message + ' Sus registros pendientes se conservan.', 'info'));
+      return;
+    }
+    if (err.tipo === 'CLAVE') return window.CIGAA.acceso.mostrarCambioObligatorio();
+    mensaje(err.tipo === 'SINRED' ? 'Sin conexión' : err.tipo === 'PERMISO' ? 'Sin permiso' : 'No se pudo completar', err.message, 'error');
+  }
+
+  async function verificarVigencia() {
+    if (Sesion.actual && Sesion.actual.expira <= Date.now()) {
+      await Sesion.cerrarLocal();
+      window.CIGAA.acceso.mostrarIngreso('Su sesión terminó (dura máximo ' + CONF.HORAS_SIN_CONEXION + ' horas). Ingrese de nuevo; sus registros pendientes se conservan.', 'info');
+    }
+  }
+
+  function mensaje(titulo, texto, tipo) {
+    $('msgTitulo').textContent = titulo;
+    $('msgTexto').textContent = texto;
+    document.querySelector('#msgbox .msg').classList.toggle('error', tipo === 'error');
+    $('msgbox').hidden = false;
+    $('msgAceptar').focus();
+  }
+  $('msgAceptar').addEventListener('click', () => { $('msgbox').hidden = true; });
+
+  let tToast = null;
+  function toast(texto) {
+    $('toast').textContent = texto;
+    $('toast').hidden = false;
+    clearTimeout(tToast);
+    tToast = setTimeout(() => { $('toast').hidden = true; }, 3200);
+  }
+
+  function mostrarConectando(si, texto) {
+    $('conectando').hidden = !si;
+    if (si) $('conectandoTexto').textContent = texto || 'Un momento, por favor.';
+  }
+
+  function mensajeEn(id, texto, tipo) {
+    const el = $(id);
+    el.hidden = !texto;
+    el.textContent = texto || '';
+    el.className = 'mensaje ' + (tipo || 'error');
+  }
+
+  function hora_(ms) {
+    return new Date(ms).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit', hour12: true });
+  }
+  function iniciales_(nombre) {
+    return String(nombre || '').trim().split(/\s+/).slice(0, 2).map(p => p.charAt(0)).join('').toUpperCase() || '--';
+  }
+  function primerNombre_(nombre) {
+    const p = String(nombre || '').trim().split(/\s+/)[0] || '';
+    return p.charAt(0) + p.slice(1).toLowerCase();
+  }
+
+  // ============================================================
+  // ARRANQUE
+  // ============================================================
+  async function iniciar() {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').catch(() => { /* sin trabajo sin conexión en este navegador */ });
+    }
+    Puerta.detectarDirecto();
+    Interfaz.pintarConexion();
+    let s = null;
+    try { s = await Sesion.cargar(); } catch (e) { s = null; }
+    if (s && !s.vencida) {
+      if (s.contexto.debeCambiarClave) return window.CIGAA.acceso.mostrarCambioObligatorio();
+      return Interfaz.armar();
+    }
+    if (s && s.vencida) {
+      await Almacen.borrar('estado', 'activa');
+      return window.CIGAA.acceso.mostrarIngreso('Su sesión terminó (dura máximo ' + CONF.HORAS_SIN_CONEXION + ' horas). Ingrese de nuevo; sus registros pendientes se conservan.', 'info');
+    }
+    window.CIGAA.acceso.mostrarIngreso();
+  }
+
+  window.CIGAA = {
+    $: $, esc: esc, conGoogle: conGoogle, Sesion: Sesion, Pendientes: Pendientes, Interfaz: Interfaz, Puerta: Puerta,
+    registrarVista: (id, def) => { vistas[id] = def; },
+    mostrarVista: id => Interfaz.mostrarVista(id),
+    manejarError: manejarError, normalizarError: normalizarError_, mensaje: mensaje, mensajeEn: mensajeEn, toast: toast,
+    acceso: null,           // lo define usuarios-acceso.js
+    iniciar: iniciar
+  };
+  vistas.inicio = { titulo: 'Inicio' };
+  document.addEventListener('DOMContentLoaded', () => window.CIGAA.iniciar());
+})();

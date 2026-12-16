@@ -1,0 +1,4 @@
+/* CIGAA · usuarios/usuarios.css · Capítulo 1: pantallas de usuarios y acceso
+   (las pantallas de acceso usan los estilos comunes; aquí van los propios del capítulo) */
+#recPreguntas .campo { margin-bottom: 14px; }
+#formClave .btn { margin-top: 4px; }

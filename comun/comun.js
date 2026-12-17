@@ -10,6 +10,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
+  const VERSION_APP = '1.1.1';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
@@ -274,6 +275,10 @@
       $('avatar').textContent = iniciales_(c.nombre);
       $('nombreUsuario').textContent = c.nombre;
       $('rolUsuario').textContent = c.nombreRol;
+      $('muAvatar').textContent = iniciales_(c.nombre);
+      $('muNombre').textContent = c.nombre;
+      $('muRol').textContent = c.nombreRol;
+      $('muCedi').textContent = c.nombreCedi;
       $('menuNombre').textContent = c.nombre;
       $('menuRol').textContent = c.nombreRol;
       this.pintarCedis();
@@ -310,7 +315,6 @@
       const tarjetas = c.menu.filter(m => m.id !== 'inicio').map(m =>
         '<button type="button" class="mod' + (m.listo ? '' : ' off') + '" data-vista="' + esc(m.id) + '"><div class="ic">' + icono(m.icono) + '</div><b>' +
         esc(m.titulo) + '</b><span>' + esc(m.listo ? m.descripcion : 'Disponible en ' + m.nota.toLowerCase().replace('capítulo', 'el capítulo').replace('entrega', 'la entrega')) + '</span></button>');
-      tarjetas.push('<button type="button" class="mod solo-movil-flex" data-vista="clave"><div class="ic">' + icono('clave') + '</div><b>Cambiar contraseña</b><span>Requiere conexión</span></button>');
       $('tarjetasModulos').innerHTML = tarjetas.join('');
     },
 
@@ -331,7 +335,7 @@
       $('chipConexion').classList.toggle('off', !en);
       $('chipConexion').lastElementChild.textContent = en ? 'Con conexión' : 'Sin conexión';
       $('puntoAcceso').classList.toggle('off', !en);
-      $('textoAcceso').textContent = (en ? 'Con conexión' : 'Sin conexión') + ' · Versión ' + CONF.VERSION;
+      $('textoAcceso').textContent = (en ? 'Con conexión' : 'Sin conexión') + ' · Versión ' + VERSION_APP;
       this.pintarPie();
     },
 
@@ -350,7 +354,7 @@
       if (n === undefined) n = Number($('badgePendientes').textContent) || 0;
       const en = navigator.onLine;
       const hasta = hora_(Sesion.actual.expira);
-      $('pieIzq').textContent = 'CIGAA – Control Interno de Gestión de Almacenamiento Alpina · Versión ' + CONF.VERSION;
+      $('pieIzq').textContent = 'CIGAA – Control Interno de Gestión de Almacenamiento Alpina · Versión ' + VERSION_APP;
       $('pieDer').innerHTML = '<i class="' + (en ? '' : 'off') + '"></i><span>' +
         (en ? '<span class="largo">Puede trabajar sin conexión hasta </span><span class="solo-corto">Sesión hasta </span>' : 'Sesión sin conexión hasta ') +
         '<b>' + esc(hasta) + '</b><span class="sep2"> | </span><b>' + n + '</b> pendientes<span class="largo"> por sincronizar</span></span>';
@@ -362,6 +366,16 @@
     const b = e.target.closest('[data-vista]');
     if (b && Sesion.actual && $('pantallaApp').contains(b)) Interfaz.mostrarVista(b.dataset.vista);
   });
+
+  // Menú del usuario (nombre o iniciales, arriba a la derecha)
+  function menuUsuario(abrir) {
+    $('menuUsuario').hidden = !abrir;
+    $('btnUsuario').setAttribute('aria-expanded', String(abrir));
+  }
+  $('btnUsuario').addEventListener('click', e => { e.stopPropagation(); menuUsuario($('menuUsuario').hidden); });
+  document.addEventListener('click', e => { if (!$('menuUsuario').hidden && !e.target.closest('.usuario-caja')) menuUsuario(false); });
+  $('menuUsuario').addEventListener('click', e => { if (e.target.closest('[data-vista]')) menuUsuario(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') menuUsuario(false); });
 
   $('btnMenu').addEventListener('click', () => {
     if (window.matchMedia('(max-width: 900px)').matches) document.body.classList.toggle('menu-abierto');

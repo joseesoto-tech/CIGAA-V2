@@ -13,7 +13,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.1.6';
+  C.versiones.Recepción = '2.1.7';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -64,7 +64,7 @@
 
   function el(nombre) { return raiz.querySelector('[data-r="' + nombre + '"]'); }
   function visible() { return raiz && !raiz.hidden; }
-  function minutosPref() { return Number(C.Preferencias.leer('programacion_min', 10)); }
+  function minutosPref() { return Number(C.Preferencias.leer('prog_refresco_min', 1)); }
   function clave(sufijo) { const s = C.Sesion.actual; return sufijo + '_' + s.contexto.cedi + (sufijo === 'programacion' ? '' : '_' + s.dni); }
 
   // ---------- Carga ----------
@@ -120,7 +120,7 @@
     if (!visible() || !memo || !C.enlaceAbierto() || actualizando) return;
     const minutos = minutosPref();
     if (minutos !== 0 && Date.now() - memo.ts >= minutos * 60000) actualizar();
-  }, 30000);
+  }, 15000);
 
   /**
    * Un solo viaje: primero entrega a Google los registros pendientes del equipo (p. ej. recibos iniciados

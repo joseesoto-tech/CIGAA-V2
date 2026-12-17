@@ -177,3 +177,8 @@ label { display: block; margin: 0 0 6px; font-size: 12px; font-weight: 700; colo
   .piebar .largo { display: none; }
   .piebar .solo-corto { display: inline; }
 }
+.tiempos { margin-top: 18px; border-top: 1px solid var(--borde); padding-top: 14px; }
+.tiempos h3 { margin: 0 0 2px; font-size: 14px; }
+.tiempos table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+.tiempos td { padding: 5px 4px; border-bottom: 1px solid var(--borde); }
+.tiempos td:last-child { text-align: right; font-weight: 700; }

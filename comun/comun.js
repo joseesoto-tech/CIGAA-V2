@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
-  const VERSION_APP = '2.1.5';
+  const VERSION_APP = '2.1.6';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
@@ -97,6 +97,8 @@
     abriendo: null,      // promesa mientras se abre la ventana
     activos: 0,          // trabajos en curso
     pings: new Map(),
+    tiempos: [],         // últimas solicitudes a Google y cuánto tardaron (se ven en Preferencias)
+    anotar(que, ms) { this.tiempos.unshift({ que: que, ms: ms, hora: new Date().toLocaleTimeString('es-CO') }); this.tiempos.length = Math.min(this.tiempos.length, 15); },
     listo: null,         // promesa: Puerta conectada
     alListo: null,
     pendientes: new Map(),
@@ -159,12 +161,13 @@
       this.popup = rasgos ? window.open(url, 'cigaa_puerta', rasgos) : window.open(url, 'cigaa_puerta');
       if (!this.popup) return Promise.reject(new Error('PUERTA: Chrome bloqueó la ventana de Google. Permita las ventanas emergentes para CIGAA e intente de nuevo.'));
       const espera = this.listo;
+      const t0 = Date.now();
       this.abriendo = new Promise((ok, falla) => {
         const limite = setTimeout(() => falla(new Error('PUERTA: Google no respondió. Revise la conexión o abra CIGAA desde la dirección de Google.')), 180000);
         const vigila = setInterval(() => {
           if (this.popup && this.popup.closed && !this.origen) { clearInterval(vigila); clearTimeout(limite); falla(new Error('PUERTA: Se cerró la ventana de Google antes de conectar. Si vuelve a pasar, entre a CIGAA por la dirección de Google (la que termina en /exec) y toque «Abrir CIGAA».')); }
         }, 700);
-        espera.then(() => { clearTimeout(limite); clearInterval(vigila); ok(); });
+        espera.then(() => { clearTimeout(limite); clearInterval(vigila); this.anotar('Abrir el enlace con Google', Date.now() - t0); ok(); });
       }).finally(() => { this.abriendo = null; });
       return this.abriendo;
     },
@@ -195,11 +198,12 @@
     },
 
     llamar(fn, ...args) {
+      const t0 = Date.now();
       return new Promise((ok, falla) => {
         if (!this.destino) return falla(new Error('PUERTA: Sin conexión con Google.'));
         const id = crypto.randomUUID();
         const limite = setTimeout(() => { this.pendientes.delete(id); falla(new Error('PUERTA: Google tardó demasiado en responder. Intente de nuevo.')); }, 120000);
-        this.pendientes.set(id, { ok: ok, falla: falla, limite: limite });
+        this.pendientes.set(id, { ok: r => { this.anotar(fn, Date.now() - t0); ok(r); }, falla: e => { this.anotar(fn + ' (error)', Date.now() - t0); falla(e); }, limite: limite });
         try {
           this.destino.postMessage({ tipo: 'CIGAA_SOLICITUD', n: this.nonce, id: id, fn: fn, args: args }, this.origen);
         } catch (e) {
@@ -529,6 +533,7 @@
         await Almacen.borrar('pendientes', res.id);
       } else {
         errores++;
+        if (res.mensaje) avisos.push(res.mensaje + ' (queda pendiente; se reintenta en la próxima sincronización)');
         if (item) { item.estado = 'ERROR'; item.error = res.mensaje || ''; await Almacen.guardar('pendientes', item); }
       }
       const f = item && trasSincronizar[item.tipo];
@@ -677,6 +682,17 @@
     alMostrar() {
       $('prefProgramacion').value = String(Preferencias.leer('programacion_min', 10));
       $('msjPref').hidden = true;
+      // Tiempos reales de Google en este equipo (para encontrar dónde se pierde tiempo).
+      let caja = $('prefTiempos');
+      if (!caja) {
+        caja = document.createElement('div');
+        caja.id = 'prefTiempos';
+        caja.className = 'tiempos';
+        $('msjPref').parentNode.appendChild(caja);
+      }
+      const filas = Puerta.tiempos.map(t => '<tr><td>' + esc(t.hora) + '</td><td>' + esc(t.que) + '</td><td>' + (t.ms / 1000).toFixed(1) + ' s</td></tr>').join('');
+      caja.innerHTML = '<h3>Tiempos de Google en este equipo</h3><p class="sub">Enlace: ' + (Puerta.conectado() ? 'abierto' : 'cerrado') + '</p>' +
+        (filas ? '<table>' + filas + '</table>' : '<p class="sub">Aún no hay consultas en esta sesión.</p>');
     }
   };
   document.addEventListener('DOMContentLoaded', () => {

@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
-  const VERSION_APP = '2.1.6';
+  const VERSION_APP = '2.1.7';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
@@ -250,6 +250,36 @@
   };
   window.addEventListener('message', e => Puerta.alMensaje(e));
 
+  // ============================================================
+  // CONEXIÓN DIRECTA (desde 2.1.7): la app habla con Google sin ventanas (Comun_Api.gs › doPost).
+  // Si config.js no tiene URL_API, se usa la Puerta como antes.
+  // ============================================================
+  const Api = {
+    disponible() { return typeof CONF.URL_API === 'string' && /^https?:\/\//.test(CONF.URL_API); },
+    llamar(fn, ...args) {
+      const t0 = Date.now();
+      const ctrl = new AbortController();
+      const limite = setTimeout(() => ctrl.abort(), 90000);
+      return fetch(CONF.URL_API, {
+        method: 'POST', body: JSON.stringify({ fn: fn, args: args }), redirect: 'follow', cache: 'no-store',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctrl.signal
+      })
+        .then(r => { if (!r.ok) throw new Error('PUERTA: Google respondió con error ' + r.status + '. Intente de nuevo.'); return r.text(); })
+        .then(t => {
+          let m;
+          try { m = JSON.parse(t); } catch (e) { throw new Error('PUERTA: Respuesta inesperada de Google. Revise que el servicio directo esté publicado con acceso «Cualquier persona».'); }
+          Puerta.anotar(fn, Date.now() - t0);
+          if (m.ok) return m.resultado;
+          throw new Error(m.error || 'Error en Google.');
+        }, err => {
+          Puerta.anotar(fn + ' (sin respuesta)', Date.now() - t0);
+          if (err && err.name === 'AbortError') throw new Error('PUERTA: Google tardó demasiado en responder. Intente de nuevo.');
+          throw new Error('PUERTA: No fue posible comunicarse con Google. Revise la señal.');
+        })
+        .finally(() => clearTimeout(limite));
+    }
+  };
+
   /**
    * Ejecuta trabajo con Google. Llamar DENTRO del toque del usuario (si hay que abrir el enlace, Chrome
    * solo lo permite en el mismo toque). trabajo(llamar) recibe la función llamar(fn, ...args).
@@ -259,6 +289,15 @@
   function conGoogle(trabajo, opciones) {
     opciones = opciones || {};
     if (!navigator.onLine) return Promise.reject(error_('SINRED', 'Necesita conexión a internet para esta acción.'));
+    if (Api.disponible()) {
+      // Conexión directa: sin ventanas. Solo bloquea la pantalla lo que de verdad necesita esperar (p. ej. ingresar).
+      const bloquea = !opciones.fondo;
+      if (bloquea) mostrarConectando(true, opciones.texto); else trabajando(+1, opciones.texto);
+      return Promise.resolve()
+        .then(() => trabajo((fn, ...args) => Api.llamar(fn, ...args)))
+        .then(r => r, err => { throw normalizarError_(err); })
+        .finally(() => { if (bloquea) mostrarConectando(false); else trabajando(-1); });
+    }
     const yaAbierto = Puerta.conectado();
     const apertura = yaAbierto
       ? Puerta.vivo().then(v => { if (!v) { Puerta.olvidar(); throw error_('PUERTA', 'Se perdió el enlace con Google (el equipo lo suspendió). Toque de nuevo y se reconecta.'); } })
@@ -279,7 +318,7 @@
   }
 
   /** ¿Se puede hablar con Google ahora mismo sin abrir ninguna ventana? */
-  function enlaceAbierto() { return navigator.onLine && Puerta.conectado(); }
+  function enlaceAbierto() { return navigator.onLine && (Api.disponible() || Puerta.conectado()); }
 
   // Indicador pequeño «Google…» en el encabezado mientras hay solicitudes por detrás.
   let enCurso = 0;
@@ -499,6 +538,17 @@
   }));
   document.querySelectorAll('[data-ojo]').forEach(b => $(b.dataset.ojo).setAttribute('data-con-ojo', ''));
   setInterval(() => { if (Sesion.actual) { verificarVigencia(); Interfaz.pintarPie(); } }, 60000);
+  // Con conexión directa, lo pendiente viaja solo: al volver la señal y cada minuto (sin tocar Sincronizar).
+  async function autoSincronizar() {
+    if (!Api.disponible() || !navigator.onLine || !Sesion.actual || envioEnCurso) return;
+    if (!(await Pendientes.contar().catch(() => 0))) return;
+    conGoogle(llamar => enviarPendientes(llamar), { fondo: true, texto: 'Enviando lo pendiente' })
+      .then(t => { if (t.avisos.length) mensaje('Revise', t.avisos.join('\n'), 'error'); })
+      .catch(err => { if (err && (err.tipo === 'SESION' || err.tipo === 'CLAVE')) manejarError(err); });
+  }
+  window.addEventListener('online', () => setTimeout(autoSincronizar, 1500));
+  setInterval(autoSincronizar, 60000);
+
   // Indicador «Google…» (solicitudes por detrás) junto al chip de conexión.
   (function () {
     const chip = document.createElement('div');
@@ -519,8 +569,13 @@
   // Cada capítulo puede reaccionar al resultado de sus registros: trasSincronizar[tipo](resultado, registro).
   const trasSincronizar = {};
 
-  /** Envía los pendientes por un enlace ya abierto (llamar) y procesa las respuestas. */
-  async function enviarPendientes(llamar) {
+  /** Envía los pendientes por un enlace ya abierto (llamar) y procesa las respuestas. Uno a la vez. */
+  let envioEnCurso = null;
+  function enviarPendientes(llamar) {
+    if (!envioEnCurso) envioEnCurso = enviarPendientes_(llamar).finally(() => { envioEnCurso = null; });
+    return envioEnCurso;
+  }
+  async function enviarPendientes_(llamar) {
     const items = await Pendientes.lista().catch(() => []);
     const lote = items.map(p => ({ id: p.id, tipo: p.tipo, datos: p.datos, creado: p.creado }));
     const r = await llamar('comunSincronizar', Sesion.actual.token, lote);
@@ -552,7 +607,7 @@
     boton.classList.add('girando');
     try {
       // conGoogle se llama de inmediato (mismo toque); el lote se arma mientras Google conecta.
-      const t = await conGoogle(llamar => enviarPendientes(llamar), { texto: 'Sincronizando con Google…' });
+      const t = await conGoogle(llamar => enviarPendientes(llamar), { texto: 'Sincronizando con Google…', fondo: Api.disponible() });
       Interfaz.armar();
       if (t.avisos.length) mensaje('Registros para revisar', t.avisos.join('\n'), 'error');
       else toast(t.enviados ? (t.enviados - t.errores) + ' registro(s) sincronizados' + (t.errores ? '; ' + t.errores + ' con error' : '') : 'Sincronizado. Su sesión se renovó.');
@@ -646,7 +701,7 @@
   }
 
   window.CIGAA = {
-    $: $, esc: esc, conGoogle: conGoogle, enlaceAbierto: enlaceAbierto, enviarPendientes: enviarPendientes, trasSincronizar: trasSincronizar, Sesion: Sesion, Pendientes: Pendientes, Interfaz: Interfaz, Puerta: Puerta, Almacen: Almacen,
+    $: $, esc: esc, conGoogle: conGoogle, Api: Api, autoSincronizar: () => autoSincronizar(), enlaceAbierto: enlaceAbierto, enviarPendientes: enviarPendientes, trasSincronizar: trasSincronizar, Sesion: Sesion, Pendientes: Pendientes, Interfaz: Interfaz, Puerta: Puerta, Almacen: Almacen,
     registrarVista: (id, def) => {
       // Cada capítulo puede traer su propia pantalla: si no existe en index.html, se crea aquí.
       if (!document.getElementById('vista-' + id)) {
@@ -680,7 +735,7 @@
   vistas.preferencias = {
     titulo: 'Preferencias',
     alMostrar() {
-      $('prefProgramacion').value = String(Preferencias.leer('programacion_min', 10));
+      $('prefProgramacion').value = String(Preferencias.leer('prog_refresco_min', 1));
       $('msjPref').hidden = true;
       // Tiempos reales de Google en este equipo (para encontrar dónde se pierde tiempo).
       let caja = $('prefTiempos');
@@ -691,13 +746,13 @@
         $('msjPref').parentNode.appendChild(caja);
       }
       const filas = Puerta.tiempos.map(t => '<tr><td>' + esc(t.hora) + '</td><td>' + esc(t.que) + '</td><td>' + (t.ms / 1000).toFixed(1) + ' s</td></tr>').join('');
-      caja.innerHTML = '<h3>Tiempos de Google en este equipo</h3><p class="sub">Enlace: ' + (Puerta.conectado() ? 'abierto' : 'cerrado') + '</p>' +
+      caja.innerHTML = '<h3>Tiempos de Google en este equipo</h3><p class="sub">Conexión: ' + (Api.disponible() ? 'directa (sin ventanas)' : 'por ventana de Google · enlace ' + (Puerta.conectado() ? 'abierto' : 'cerrado')) + '</p>' +
         (filas ? '<table>' + filas + '</table>' : '<p class="sub">Aún no hay consultas en esta sesión.</p>');
     }
   };
   document.addEventListener('DOMContentLoaded', () => {
     $('prefProgramacion').addEventListener('change', e => {
-      Preferencias.guardar('programacion_min', Number(e.target.value));
+      Preferencias.guardar('prog_refresco_min', Number(e.target.value));
       mensajeEn('msjPref', 'Guardado.', 'ok');
     });
   });

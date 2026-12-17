@@ -56,17 +56,29 @@
   // ---------- Carga ----------
   // La consulta a Google se lanza de inmediato (Chrome solo permite abrir la ventana de Google en el mismo toque);
   // mientras responde, se muestra lo último guardado en el equipo.
+  // Al volver a Programación no se consulta Google si la última consulta es más reciente que la preferencia
+  // del usuario (Preferencias, 10 minutos por defecto; 0 = solo con Actualizar): se muestra al instante.
+  let memo = null;             // { cedi, dni, ts, datos } última consulta de esta sesión
+
   function cargar(op) {
     const s = C.Sesion.actual;
     const claveCache = 'programacion_' + s.contexto.cedi;
+    const minutos = Number(C.Preferencias.leer('programacion_min', 10));
+    const propio = memo && memo.cedi === s.contexto.cedi && memo.dni === s.dni;
+    if (propio && (minutos === 0 || Date.now() - memo.ts < minutos * 60000)) {
+      datos = memo.datos;
+      return pintar('Actualizado a las ' + datos.hora);
+    }
     datos = null;
-    if (navigator.onLine && !(op && op.rearmado)) actualizar();
+    if (navigator.onLine && !(op && op.rearmado) && minutos !== 0) actualizar();
     leerCache(claveCache).then(guardado => {
       if (guardado && !datos) {
         datos = guardado.datos;
         pintar('Datos de las ' + guardado.datos.hora + (navigator.onLine ? '' : ' · sin conexión'));
       } else if (!guardado && !navigator.onLine) {
         mostrarVacio('Sin conexión y sin datos guardados en este equipo. Conéctese y toque Actualizar.');
+      } else if (!guardado && minutos === 0 && !datos) {
+        mostrarVacio('Toque Actualizar para consultar la programación.');
       }
     }).catch(() => {});
   }
@@ -74,15 +86,20 @@
   function actualizar() {
     const s = C.Sesion.actual;
     C.conGoogle(llamar => llamar('recepcionProgramacion', s.token), { texto: 'Consultando la programación…' })
-      .then(r => {
-        datos = r;
-        C.Almacen.guardar('estado', { clave: 'programacion_' + s.contexto.cedi, datos: r }).catch(() => {});
-        pintar('Actualizado a las ' + r.hora);
-      })
+      .then(r => recibirProgramacion(r))
       .catch(err => {
         if (!datos) mostrarVacio('No se pudo consultar la programación.');
         C.manejarError(err);
       });
+  }
+
+  // Guarda y pinta una programación recién traída de Google (de Actualizar o de cualquier acción).
+  function recibirProgramacion(r) {
+    const s = C.Sesion.actual;
+    datos = r;
+    memo = { cedi: s.contexto.cedi, dni: s.dni, ts: Date.now(), datos: r };
+    C.Almacen.guardar('estado', { clave: 'programacion_' + s.contexto.cedi, datos: r }).catch(() => {});
+    pintar('Actualizado a las ' + r.hora);
   }
 
   function leerCache(clave) { return C.Almacen.leer('estado', clave); }
@@ -198,12 +215,15 @@
       si.disabled = true;
       C.conGoogle(llamar => llamar('recepcionIniciar', C.Sesion.actual.token, r.clave), { texto: 'Preparando el recibo para trabajar sin conexión…' })
         .then(async res => {
+          if (res.programacion) recibirProgramacion(res.programacion);   // la lista queda al día en el mismo viaje
+          if (res.rechazo) { cerrar(); return C.mensaje('No se pudo iniciar el recibo', res.rechazo); }
           const p = res.paquete;
           await C.Almacen.guardar('recibos', Object.assign({ id: p.recepcion.id, dni: C.Sesion.actual.dni, guardado: Date.now() }, p));
           await C.Almacen.guardar('estado', { clave: 'recibo_activo_' + C.Sesion.actual.dni, id: p.recepcion.id });
-          r.estado = 'RECIBO';
-          pintar(el('hora').textContent);
-          capa.querySelector('[data-r="resultado"]').innerHTML = '<div class="rec-listo">✓<span><b>Datos guardados en el celular.</b> Listo para trabajar sin conexión: ' +
+          if (!res.programacion) { r.estado = 'RECIBO'; pintar(el('hora').textContent); }
+          const union = res.continua && res.iniciadoPor && res.iniciadoPor !== C.Sesion.actual.contexto.nombre
+            ? 'Se unió al recibo que inició ' + esc(res.iniciadoPor) + '.<br>' : '';
+          capa.querySelector('[data-r="resultado"]').innerHTML = '<div class="rec-listo">✓<span>' + union + '<b>Datos guardados en el celular.</b> Listo para trabajar sin conexión: ' +
             p.maestro.length + ' materiales del maestro y ' + p.recepcion.documentos.length + ' documento(s) para la validación interna.<br>El conteo en ciego llega en la entrega 2.2.</span></div>';
           capa.querySelector('[data-r="no"]').hidden = true;
           si.textContent = 'Aceptar';

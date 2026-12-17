@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
-  const VERSION_APP = '2.1.4';
+  const VERSION_APP = '2.1.5';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
@@ -93,6 +93,10 @@
     origen: null,        // origen exacto de esa ventana
     nonce: '',
     popup: null,         // pestaña abierta por la app (modo app)
+    soportaPing: false,  // la Puerta responde CIGAA_PING (desde 2.1.5)
+    abriendo: null,      // promesa mientras se abre la ventana
+    activos: 0,          // trabajos en curso
+    pings: new Map(),
     listo: null,         // promesa: Puerta conectada
     alListo: null,
     pendientes: new Map(),
@@ -132,6 +136,7 @@
         return this.listo;
       }
       if (this.conectado()) return this.listo;
+      if (this.abriendo && this.popup && !this.popup.closed) return this.abriendo;
       if (!CONF.URL_PUERTA || CONF.URL_PUERTA.indexOf('http') !== 0) return Promise.reject(new Error('PUERTA: Falta configurar la dirección de Google (comun/config.js).'));
       const azar = new Uint8Array(16);
       crypto.getRandomValues(azar);
@@ -154,13 +159,39 @@
       this.popup = rasgos ? window.open(url, 'cigaa_puerta', rasgos) : window.open(url, 'cigaa_puerta');
       if (!this.popup) return Promise.reject(new Error('PUERTA: Chrome bloqueó la ventana de Google. Permita las ventanas emergentes para CIGAA e intente de nuevo.'));
       const espera = this.listo;
-      return new Promise((ok, falla) => {
+      this.abriendo = new Promise((ok, falla) => {
         const limite = setTimeout(() => falla(new Error('PUERTA: Google no respondió. Revise la conexión o abra CIGAA desde la dirección de Google.')), 180000);
         const vigila = setInterval(() => {
           if (this.popup && this.popup.closed && !this.origen) { clearInterval(vigila); clearTimeout(limite); falla(new Error('PUERTA: Se cerró la ventana de Google antes de conectar. Si vuelve a pasar, entre a CIGAA por la dirección de Google (la que termina en /exec) y toque «Abrir CIGAA».')); }
         }, 700);
         espera.then(() => { clearTimeout(limite); clearInterval(vigila); ok(); });
+      }).finally(() => { this.abriendo = null; });
+      return this.abriendo;
+    },
+
+    /** ¿El enlace se mantiene abierto entre acciones? Sí en PC y en modo directo; en celular se cierra (vuelve a CIGAA). */
+    mantener() {
+      return this.modo === 'directo' || window.matchMedia('(min-width: 901px)').matches;
+    },
+
+    /** Comprueba en ~2 s que la ventana de Google sigue respondiendo (el celular puede suspender pestañas). */
+    vivo(ms) {
+      if (!this.conectado()) return Promise.resolve(false);
+      if (!this.soportaPing) return Promise.resolve(true);
+      return new Promise(ok => {
+        const id = crypto.randomUUID();
+        const t = setTimeout(() => { this.pings.delete(id); ok(false); }, ms || 2500);
+        this.pings.set(id, () => { clearTimeout(t); ok(true); });
+        try { this.destino.postMessage({ tipo: 'CIGAA_PING', n: this.nonce, id: id }, this.origen); }
+        catch (e) { clearTimeout(t); this.pings.delete(id); ok(false); }
       });
+    },
+
+    /** Olvida un enlace que dejó de responder: el siguiente toque abre uno nuevo. */
+    olvidar() {
+      try { if (this.popup && !this.popup.closed) this.popup.close(); } catch (e) { /* sin acción */ }
+      this.popup = null; this.destino = null; this.origen = null; this.modo = null; this.soportaPing = false;
+      Interfaz.pintarEnlace();
     },
 
     llamar(fn, ...args) {
@@ -178,12 +209,14 @@
       });
     },
 
-    /** Modo app: cierra la pestaña de Google al terminar. */
-    cerrar() {
+    /** Modo app: cierra la pestaña de Google (al cerrar sesión, o en celular al terminar). */
+    cerrar(forzar) {
       if (this.modo !== 'app') return;
+      if (!forzar && (this.mantener() || this.activos > 0)) return;
       try { if (this.destino) this.destino.postMessage({ tipo: 'CIGAA_CERRAR', n: this.nonce }, this.origen); } catch (e) { /* ya cerrada */ }
       try { if (this.popup && !this.popup.closed) this.popup.close(); } catch (e) { /* sin acción */ }
-      this.popup = null; this.destino = null; this.origen = null; this.modo = null;
+      this.popup = null; this.destino = null; this.origen = null; this.modo = null; this.soportaPing = false;
+      Interfaz.pintarEnlace();
     },
 
     alMensaje(e) {
@@ -194,7 +227,13 @@
         if (this.modo === 'directo' && e.source !== this.destino) return;
         this.destino = e.source;
         this.origen = e.origin;
+        this.soportaPing = !!m.ping;
         if (this.alListo) this.alListo();
+        Interfaz.pintarEnlace();
+      } else if (m.tipo === 'CIGAA_PONG') {
+        if (e.source !== this.destino) return;
+        const f = this.pings.get(m.id);
+        if (f) { this.pings.delete(m.id); f(); }
       } else if (m.tipo === 'CIGAA_RESPUESTA') {
         if (e.source !== this.destino) return;
         const p = this.pendientes.get(m.id);
@@ -208,19 +247,44 @@
   window.addEventListener('message', e => Puerta.alMensaje(e));
 
   /**
-   * Ejecuta trabajo con Google. Llamar DENTRO del clic del usuario.
-   * trabajo(llamar) recibe la función llamar(fn, ...args).
+   * Ejecuta trabajo con Google. Llamar DENTRO del toque del usuario (si hay que abrir el enlace, Chrome
+   * solo lo permite en el mismo toque). trabajo(llamar) recibe la función llamar(fn, ...args).
+   * opciones.fondo: no bloquea la pantalla; solo muestra «Google…» pequeño arriba.
+   * Si el enlace ya está abierto no se abre ninguna ventana: la solicitud va directa.
    */
   function conGoogle(trabajo, opciones) {
     opciones = opciones || {};
     if (!navigator.onLine) return Promise.reject(error_('SINRED', 'Necesita conexión a internet para esta acción.'));
-    const apertura = Puerta.abrir();               // síncrono dentro del clic
-    mostrarConectando(true, opciones.texto);
-    const aviso = setTimeout(() => mostrarConectando(true, 'Si se abrió una pestaña de Google que pide iniciar sesión, complete el ingreso con la cuenta del CEDI.'), 8000);
+    const yaAbierto = Puerta.conectado();
+    const apertura = yaAbierto
+      ? Puerta.vivo().then(v => { if (!v) { Puerta.olvidar(); throw error_('PUERTA', 'Se perdió el enlace con Google (el equipo lo suspendió). Toque de nuevo y se reconecta.'); } })
+      : Puerta.abrir();                            // síncrono dentro del toque
+    const bloquea = !opciones.fondo && !yaAbierto;
+    Puerta.activos++;
+    if (bloquea) mostrarConectando(true, opciones.texto); else trabajando(+1, opciones.texto);
+    const aviso = bloquea ? setTimeout(() => mostrarConectando(true, 'Si se abrió una ventana de Google que pide iniciar sesión, complete el ingreso con la cuenta del CEDI.'), 8000) : null;
     return apertura
       .then(() => trabajo((fn, ...args) => Puerta.llamar(fn, ...args)))
       .then(r => r, err => { throw normalizarError_(err); })
-      .finally(() => { clearTimeout(aviso); mostrarConectando(false); Puerta.cerrar(); });
+      .finally(() => {
+        clearTimeout(aviso);
+        Puerta.activos--;
+        if (bloquea) mostrarConectando(false); else trabajando(-1);
+        Puerta.cerrar();
+      });
+  }
+
+  /** ¿Se puede hablar con Google ahora mismo sin abrir ninguna ventana? */
+  function enlaceAbierto() { return navigator.onLine && Puerta.conectado(); }
+
+  // Indicador pequeño «Google…» en el encabezado mientras hay solicitudes por detrás.
+  let enCurso = 0;
+  function trabajando(delta, texto) {
+    enCurso = Math.max(0, enCurso + delta);
+    const chip = $('chipGoogle');
+    if (!chip) return;
+    chip.hidden = enCurso === 0;
+    if (delta > 0) chip.title = texto || 'Consultando a Google';
   }
 
   function error_(tipo, mensaje) { const e = new Error(mensaje); e.tipo = tipo; return e; }
@@ -272,6 +336,7 @@
 
     /** Cierra la sesión en el dispositivo. Los registros pendientes NO se borran. */
     async cerrarLocal() {
+      Puerta.cerrar(true);
       if (this.actual) await Almacen.borrar('sesiones', this.actual.dni);
       await Almacen.borrar('estado', 'activa');
       this.actual = null;
@@ -346,6 +411,12 @@
       vistaActual = id;
       document.body.classList.remove('menu-abierto');
       if (vistas[id].alMostrar) vistas[id].alMostrar(opciones || {});
+    },
+
+    /** Punto en el chip de conexión: enlace con Google abierto (sin esperas) o no. */
+    pintarEnlace() {
+      const chip = $('chipConexion');
+      if (chip) chip.classList.toggle('enlace', !!Puerta.conectado());
     },
 
     pintarConexion() {
@@ -424,36 +495,62 @@
   }));
   document.querySelectorAll('[data-ojo]').forEach(b => $(b.dataset.ojo).setAttribute('data-con-ojo', ''));
   setInterval(() => { if (Sesion.actual) { verificarVigencia(); Interfaz.pintarPie(); } }, 60000);
+  // Indicador «Google…» (solicitudes por detrás) junto al chip de conexión.
+  (function () {
+    const chip = document.createElement('div');
+    chip.className = 'chip-google'; chip.id = 'chipGoogle'; chip.hidden = true;
+    chip.innerHTML = '<i></i><span>Google…</span>';
+    const con = $('chipConexion');
+    if (con && con.parentNode) con.parentNode.insertBefore(chip, con);
+  })();
+  // Cada 30 s se comprueba que el enlace con Google siga vivo; si no, se olvida y el próximo toque lo reabre.
+  setInterval(() => {
+    if (!Puerta.conectado() || Puerta.activos > 0) return Interfaz.pintarEnlace();
+    Puerta.vivo().then(v => { if (!v) Puerta.olvidar(); else Interfaz.pintarEnlace(); });
+  }, 30000);
 
   // ============================================================
   // SINCRONIZAR
   // ============================================================
+  // Cada capítulo puede reaccionar al resultado de sus registros: trasSincronizar[tipo](resultado, registro).
+  const trasSincronizar = {};
+
+  /** Envía los pendientes por un enlace ya abierto (llamar) y procesa las respuestas. */
+  async function enviarPendientes(llamar) {
+    const items = await Pendientes.lista().catch(() => []);
+    const lote = items.map(p => ({ id: p.id, tipo: p.tipo, datos: p.datos, creado: p.creado }));
+    const r = await llamar('comunSincronizar', Sesion.actual.token, lote);
+    let revisar = 0, errores = 0;
+    const avisos = [];
+    for (const res of r.resultados || []) {
+      const item = items.find(p => p.id === res.id);
+      if (res.estado === 'CONFIRMADO' || res.estado === 'DUPLICADO' || res.estado === 'REVISAR') {
+        if (res.estado === 'REVISAR') { revisar++; if (res.mensaje) avisos.push(res.mensaje); }
+        await Almacen.borrar('pendientes', res.id);
+      } else {
+        errores++;
+        if (item) { item.estado = 'ERROR'; item.error = res.mensaje || ''; await Almacen.guardar('pendientes', item); }
+      }
+      const f = item && trasSincronizar[item.tipo];
+      if (f) { try { await f(res, item); } catch (e) { /* el capítulo maneja sus errores */ } }
+    }
+    await Sesion.actualizarContexto(r.contexto, true);
+    Interfaz.pintarPendientes();
+    Interfaz.pintarPie();
+    return { enviados: lote.length, revisar: revisar, errores: errores, avisos: avisos };
+  }
+
   async function sincronizar() {
     if (!Sesion.actual) return;
     const boton = $('btnSincronizar');
     if (boton.classList.contains('girando')) return;
     boton.classList.add('girando');
-    let lote = [];
     try {
       // conGoogle se llama de inmediato (mismo toque); el lote se arma mientras Google conecta.
-      const r = await conGoogle(async llamar => {
-        lote = (await Pendientes.lista().catch(() => [])).map(p => ({ id: p.id, tipo: p.tipo, datos: p.datos, creado: p.creado }));
-        return llamar('comunSincronizar', Sesion.actual.token, lote);
-      }, { texto: 'Sincronizando con Google…' });
-      let revisar = 0, errores = 0;
-      for (const res of r.resultados || []) {
-        if (res.estado === 'CONFIRMADO' || res.estado === 'DUPLICADO' || res.estado === 'REVISAR') {
-          if (res.estado === 'REVISAR') revisar++;
-          await Almacen.borrar('pendientes', res.id);
-        } else {
-          errores++;
-          const p = await Almacen.leer('pendientes', res.id);
-          if (p) { p.estado = 'ERROR'; p.error = res.mensaje || ''; await Almacen.guardar('pendientes', p); }
-        }
-      }
-      await Sesion.actualizarContexto(r.contexto, true);
+      const t = await conGoogle(llamar => enviarPendientes(llamar), { texto: 'Sincronizando con Google…' });
       Interfaz.armar();
-      toast(lote.length ? (lote.length - errores) + ' registro(s) sincronizados' + (revisar ? ' (' + revisar + ' para revisar)' : '') + (errores ? '; ' + errores + ' con error' : '') : 'Sincronizado. Su sesión se renovó.');
+      if (t.avisos.length) mensaje('Registros para revisar', t.avisos.join('\n'), 'error');
+      else toast(t.enviados ? (t.enviados - t.errores) + ' registro(s) sincronizados' + (t.errores ? '; ' + t.errores + ' con error' : '') : 'Sincronizado. Su sesión se renovó.');
     } catch (err) {
       manejarError(err);
     } finally {
@@ -544,7 +641,7 @@
   }
 
   window.CIGAA = {
-    $: $, esc: esc, conGoogle: conGoogle, Sesion: Sesion, Pendientes: Pendientes, Interfaz: Interfaz, Puerta: Puerta, Almacen: Almacen,
+    $: $, esc: esc, conGoogle: conGoogle, enlaceAbierto: enlaceAbierto, enviarPendientes: enviarPendientes, trasSincronizar: trasSincronizar, Sesion: Sesion, Pendientes: Pendientes, Interfaz: Interfaz, Puerta: Puerta, Almacen: Almacen,
     registrarVista: (id, def) => {
       // Cada capítulo puede traer su propia pantalla: si no existe en index.html, se crea aquí.
       if (!document.getElementById('vista-' + id)) {

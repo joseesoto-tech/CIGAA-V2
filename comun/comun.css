@@ -63,6 +63,11 @@ label { display: block; margin: 0 0 6px; font-size: 12px; font-weight: 700; colo
 .chip { display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.14); padding: 6px 10px; border-radius: 99px; font-weight: 700; white-space: nowrap; }
 .chip .punto { background: #7CE0A6; }
 .chip.off .punto { background: #F4C542; }
+.chip.enlace .punto { box-shadow: 0 0 0 3px rgba(124,224,166,.35); }
+.chip-google { display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.14); padding: 6px 10px; border-radius: 99px; font-weight: 700; font-size: 12px; color: #fff; white-space: nowrap; }
+.chip-google[hidden] { display: none; }
+.chip-google i { width: 12px; height: 12px; border: 2px solid rgba(255,255,255,.4); border-top-color: #fff; border-radius: 50%; animation: girar .8s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
 .chip-cedi { margin: 0; color: #fff; cursor: pointer; }
 .chip-cedi select { border: 0; background: transparent; color: #fff; font-weight: 700; font-size: 12px; cursor: pointer; outline: none; }
 .chip-cedi select option { color: var(--texto); }

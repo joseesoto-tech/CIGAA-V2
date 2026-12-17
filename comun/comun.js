@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
-  const VERSION_APP = '1.1.1';
+  const VERSION_APP = '2.1.0';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
@@ -20,6 +20,7 @@
     camion: '<path d="M3 7h11v10H3zM14 10h4l3 3v4h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
     usuarios: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M17 11a3 3 0 1 0 0-6M22 21a6 6 0 0 0-4-5.6"/>',
     clave: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    calendario: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>',
     caja: '<path d="M4 7l8-4 8 4v10l-8 4-8-4z"/><path d="M4 7l8 4 8-4M12 11v10"/>'
   };
   const icono = nombre => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (ICONOS[nombre] || ICONOS.caja) + '</svg>';
@@ -32,13 +33,20 @@
     abrir() {
       if (this.db) return Promise.resolve(this.db);
       return new Promise((ok, falla) => {
-        const req = indexedDB.open('cigaa', 1);
+        const req = indexedDB.open('cigaa', 2);
         req.onupgradeneeded = () => {
           const db = req.result;
-          db.createObjectStore('sesiones', { keyPath: 'dni' });     // una por usuario del dispositivo
-          db.createObjectStore('estado', { keyPath: 'clave' });     // usuario activo, dispositivo
-          const p = db.createObjectStore('pendientes', { keyPath: 'id' });
-          p.createIndex('dni', 'dni', { unique: false });
+          const existe = n => db.objectStoreNames.contains(n);
+          if (!existe('sesiones')) db.createObjectStore('sesiones', { keyPath: 'dni' });     // una por usuario del dispositivo
+          if (!existe('estado')) db.createObjectStore('estado', { keyPath: 'clave' });       // usuario activo, cachés de pantallas
+          if (!existe('pendientes')) {
+            const p = db.createObjectStore('pendientes', { keyPath: 'id' });
+            p.createIndex('dni', 'dni', { unique: false });
+          }
+          if (!existe('recibos')) {                                                          // paquetes para trabajar sin conexión (Cap. 2)
+            const r = db.createObjectStore('recibos', { keyPath: 'id' });
+            r.createIndex('dni', 'dni', { unique: false });
+          }
         };
         req.onsuccess = () => { this.db = req.result; ok(this.db); };
         req.onerror = () => falla(req.error);
@@ -287,7 +295,8 @@
       this.pintarConexion();
       this.pintarPendientes();
       if (localStorage.getItem('cigaa_menu') === 'contraido') document.body.classList.add('menu-contraido');
-      this.mostrarVista(vistaActual && vistas[vistaActual] ? vistaActual : 'inicio');
+      // Al rearmar (después de sincronizar o cambiar CEDI) la vista no vuelve a consultar Google por sí sola.
+      this.mostrarVista(vistaActual && vistas[vistaActual] ? vistaActual : 'inicio', { rearmado: true });
     },
 
     pintarCedis() {
@@ -318,7 +327,7 @@
       $('tarjetasModulos').innerHTML = tarjetas.join('');
     },
 
-    mostrarVista(id) {
+    mostrarVista(id, opciones) {
       const item = (Sesion.actual.contexto.menu || []).find(m => m.id === id);
       if (item && !item.listo) return toast(item.titulo + ': disponible en ' + item.nota + '.');
       if (!vistas[id]) return;
@@ -327,7 +336,7 @@
       $('tituloVista').textContent = '· ' + vistas[id].titulo;
       vistaActual = id;
       document.body.classList.remove('menu-abierto');
-      if (vistas[id].alMostrar) vistas[id].alMostrar();
+      if (vistas[id].alMostrar) vistas[id].alMostrar(opciones || {});
     },
 
     pintarConexion() {
@@ -525,8 +534,21 @@
   }
 
   window.CIGAA = {
-    $: $, esc: esc, conGoogle: conGoogle, Sesion: Sesion, Pendientes: Pendientes, Interfaz: Interfaz, Puerta: Puerta,
-    registrarVista: (id, def) => { vistas[id] = def; },
+    $: $, esc: esc, conGoogle: conGoogle, Sesion: Sesion, Pendientes: Pendientes, Interfaz: Interfaz, Puerta: Puerta, Almacen: Almacen,
+    registrarVista: (id, def) => {
+      // Cada capítulo puede traer su propia pantalla: si no existe en index.html, se crea aquí.
+      if (!document.getElementById('vista-' + id)) {
+        const s = document.createElement('section');
+        s.className = 'vista';
+        s.id = 'vista-' + id;
+        s.hidden = true;
+        if (def.html) s.innerHTML = def.html;
+        $('contenido').appendChild(s);
+      }
+      vistas[id] = def;
+      if (def.alCrear) def.alCrear(document.getElementById('vista-' + id));
+    },
+    icono: icono,
     mostrarVista: id => Interfaz.mostrarVista(id),
     manejarError: manejarError, normalizarError: normalizarError_, mensaje: mensaje, mensajeEn: mensajeEn, toast: toast,
     acceso: null,           // lo define usuarios-acceso.js

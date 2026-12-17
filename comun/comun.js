@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
-  const VERSION_APP = '2.1.0';
+  const VERSION_APP = '2.1.3';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
@@ -555,5 +555,27 @@
     iniciar: iniciar
   };
   vistas.inicio = { titulo: 'Inicio' };
+
+  // ---------- Preferencias del usuario en este equipo ----------
+  const Preferencias = {
+    clave_() { return 'cigaa_pref_' + (Sesion.actual ? Sesion.actual.dni : ''); },
+    todas_() { try { return JSON.parse(localStorage.getItem(this.clave_()) || '{}'); } catch (e) { return {}; } },
+    leer(nombre, defecto) { const v = this.todas_()[nombre]; return v === undefined ? defecto : v; },
+    guardar(nombre, valor) { const t = this.todas_(); t[nombre] = valor; try { localStorage.setItem(this.clave_(), JSON.stringify(t)); } catch (e) { /* sin acción */ } }
+  };
+  window.CIGAA.Preferencias = Preferencias;
+  vistas.preferencias = {
+    titulo: 'Preferencias',
+    alMostrar() {
+      $('prefProgramacion').value = String(Preferencias.leer('programacion_min', 10));
+      $('msjPref').hidden = true;
+    }
+  };
+  document.addEventListener('DOMContentLoaded', () => {
+    $('prefProgramacion').addEventListener('change', e => {
+      Preferencias.guardar('programacion_min', Number(e.target.value));
+      mensajeEn('msjPref', 'Guardado.', 'ok');
+    });
+  });
   document.addEventListener('DOMContentLoaded', () => window.CIGAA.iniciar());
 })();

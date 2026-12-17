@@ -3,7 +3,7 @@
  * Primero intenta traer la versión más nueva desde internet; si no hay conexión,
  * usa la copia guardada en el dispositivo. Al publicar una versión nueva, cambie VERSION.
  */
-const VERSION = 'cigaa-2.1.3';
+const VERSION = 'cigaa-2.1.4';
 const ARCHIVOS = [
   './', 'index.html', 'manifest.webmanifest',
   'comun/config.js', 'comun/comun.css', 'comun/comun.js',
@@ -26,7 +26,8 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   e.respondWith(
-    fetch(req)
+    // Siempre pregunta a GitHub si el archivo cambió (no usa una copia vieja del navegador).
+    (req.mode === 'navigate' ? fetch(req) : fetch(req.url, { cache: 'no-cache' }))
       .then(resp => {
         if (resp && resp.ok) { const copia = resp.clone(); caches.open(VERSION).then(c => c.put(req, copia)); }
         return resp;

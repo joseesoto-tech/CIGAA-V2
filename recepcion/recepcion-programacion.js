@@ -1,14 +1,19 @@
 /*
  * CIGAA · recepcion/recepcion-programacion.js · Capítulo 2.1: Programación de recepción
  * --------------------------------------------------------------------------------------
- * Lista por remolque, 6 etiquetas que filtran (tocar otra vez quita el filtro),
- * búsqueda inmediata por remisión, remolque y material (en el equipo, sin consultar a Google), e inicio del recibo con descarga
- * al celular de todo lo necesario para trabajar sin internet.
+ * Lista por remolque, 6 etiquetas que filtran (tocar otra vez quita el filtro) y búsqueda inmediata por
+ * remisión, remolque y material (en el equipo).
+ * Cero esperas (2.1.5):
+ *   - Ver: siempre al instante con lo guardado en el equipo; Google actualiza por detrás.
+ *   - Recibir: el recibo empieza al instante con lo descargado por adelantado (esperados + maestro) y queda
+ *     como registro RECEPCION_INICIO; Google lo confirma por detrás con el estado real de la hoja.
+ *     Si Google lo rechaza (p. ej. ya recibido), se avisa y el recibo local se anula.
  */
 (function () {
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
+  C.versiones.Recepción = '2.1.5';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -20,11 +25,14 @@
   ];
   const NOMBRE_ESTADO = { ESPERA: 'En espera', RECIBO: 'En recibo', RECIBIDO: 'Recibido' };
   const NOMBRE_GRUPO = { BODEGA: 'EN BODEGA', PARQUEADERO: 'PARQUEADERO', TRANSITO: 'TRÁNSITO' };
+  const TIPO_INICIO = 'RECEPCION_INICIO';
 
-  let datos = null;            // respuesta de recepcionProgramacion
+  let datos = null;            // respuesta de recepcionProgramacion (+ recibos por confirmar de este equipo)
   let filtro = '';             // etiqueta activa
   let raiz = null;
-  const $ = sel => raiz.querySelector(sel);
+  let memo = null;             // { cedi, dni, ts, datos } última consulta de esta sesión
+  let base = null;             // maestro, embalajes, reglas y configuración (con su firma)
+  let actualizando = false;
 
   const HTML = `
     <div class="rec-cab">
@@ -54,60 +62,93 @@
   });
 
   function el(nombre) { return raiz.querySelector('[data-r="' + nombre + '"]'); }
+  function visible() { return raiz && !raiz.hidden; }
+  function minutosPref() { return Number(C.Preferencias.leer('programacion_min', 10)); }
+  function clave(sufijo) { const s = C.Sesion.actual; return sufijo + '_' + s.contexto.cedi + (sufijo === 'programacion' ? '' : '_' + s.dni); }
 
   // ---------- Carga ----------
-  // La consulta a Google se lanza de inmediato (Chrome solo permite abrir la ventana de Google en el mismo toque);
-  // mientras responde, se muestra lo último guardado en el equipo.
-  // Al volver a Programación no se consulta Google si la última consulta es más reciente que la preferencia
-  // del usuario (Preferencias, 10 minutos por defecto; 0 = solo con Actualizar): se muestra al instante.
-  let memo = null;             // { cedi, dni, ts, datos } última consulta de esta sesión
-
+  // Se muestra al instante lo del equipo. Google se consulta (sin bloquear la pantalla) si la última consulta
+  // es más vieja que la preferencia del usuario o si no hay nada guardado. Esta función corre dentro del
+  // toque del menú: si hay que abrir el enlace con Google, Chrome lo permite.
   function cargar(op) {
     const s = C.Sesion.actual;
-    const claveCache = 'programacion_' + s.contexto.cedi;
-    const minutos = Number(C.Preferencias.leer('programacion_min', 10));
+    // Maestro guardado en el equipo (para iniciar recibos sin esperar a Google).
+    if (!base || base.dni !== s.dni) {
+      base = null;
+      C.Almacen.leer('estado', clave('recepcion_base')).then(x => { if (x && !base) base = Object.assign({ dni: s.dni }, x.base); }).catch(() => {});
+    }
+    const minutos = minutosPref();
     const propio = memo && memo.cedi === s.contexto.cedi && memo.dni === s.dni;
-    if (propio && (minutos === 0 || Date.now() - memo.ts < minutos * 60000)) {
+    if (propio) {
       datos = memo.datos;
-      return pintar('Actualizado a las ' + datos.hora);
+      pintar('Actualizado a las ' + datos.hora);
+      const viejo = minutos !== 0 && Date.now() - memo.ts >= minutos * 60000;
+      if (viejo && navigator.onLine && !(op && op.rearmado)) actualizar();
+      return;
     }
     datos = null;
     if (navigator.onLine && !(op && op.rearmado) && minutos !== 0) actualizar();
-    leerCache(claveCache).then(guardado => {
+    C.Almacen.leer('estado', clave('programacion')).then(async guardado => {
       if (guardado && !datos) {
         datos = guardado.datos;
+        await marcarPorConfirmar();
         pintar('Datos de las ' + guardado.datos.hora + (navigator.onLine ? '' : ' · sin conexión'));
-      } else if (!guardado && !navigator.onLine) {
-        mostrarVacio('Sin conexión y sin datos guardados en este equipo. Conéctese y toque Actualizar.');
-      } else if (!guardado && minutos === 0 && !datos) {
-        mostrarVacio('Toque Actualizar para consultar la programación.');
+      } else if (!guardado && !datos) {
+        mostrarVacio(!navigator.onLine ? 'Sin conexión y sin datos guardados en este equipo. Conéctese y toque Actualizar.'
+          : minutos === 0 ? 'Toque Actualizar para consultar la programación.' : 'Consultando la programación…');
       }
     }).catch(() => {});
   }
 
+  /** Consulta a Google sin bloquear la pantalla (indicador «Google…» arriba). */
   function actualizar() {
+    if (actualizando) return;
+    actualizando = true;
     const s = C.Sesion.actual;
-    C.conGoogle(llamar => llamar('recepcionProgramacion', s.token), { texto: 'Consultando la programación…' })
+    C.conGoogle(llamar => llamar('recepcionProgramacion', s.token, base ? base.firma : ''), { fondo: true, texto: 'Actualizando la programación' })
       .then(r => recibirProgramacion(r))
       .catch(err => {
         if (!datos) mostrarVacio('No se pudo consultar la programación.');
         C.manejarError(err);
-      });
+      })
+      .finally(() => { actualizando = false; });
   }
 
-  // Guarda y pinta una programación recién traída de Google (de Actualizar o de cualquier acción).
-  function recibirProgramacion(r) {
+  // Con el enlace abierto (PC o entrada por Google), la lista se mantiene al día sola mientras está a la vista.
+  setInterval(() => {
+    if (!visible() || !memo || !C.enlaceAbierto() || actualizando) return;
+    const minutos = minutosPref();
+    if (minutos !== 0 && Date.now() - memo.ts >= minutos * 60000) actualizar();
+  }, 30000);
+
+  /** Guarda y pinta una programación recién traída de Google (de Actualizar o de cualquier acción). */
+  async function recibirProgramacion(r) {
     const s = C.Sesion.actual;
+    if (r.base) {
+      base = Object.assign({ dni: s.dni }, r.base);
+      await C.Almacen.guardar('estado', { clave: clave('recepcion_base'), base: r.base }).catch(() => {});
+    }
+    delete r.base;
     datos = r;
     memo = { cedi: s.contexto.cedi, dni: s.dni, ts: Date.now(), datos: r };
-    C.Almacen.guardar('estado', { clave: 'programacion_' + s.contexto.cedi, datos: r }).catch(() => {});
-    pintar('Actualizado a las ' + r.hora);
+    await C.Almacen.guardar('estado', { clave: clave('programacion'), datos: r }).catch(() => {});
+    await marcarPorConfirmar();
+    if (visible()) pintar('Actualizado a las ' + r.hora);
   }
 
-  function leerCache(clave) { return C.Almacen.leer('estado', clave); }
+  /** Los recibos iniciados en este equipo que Google aún no confirma se ven «En recibo · por confirmar». */
+  async function marcarPorConfirmar() {
+    if (!datos) return;
+    const pend = (await C.Pendientes.lista().catch(() => [])).filter(p => p.tipo === TIPO_INICIO);
+    datos.remolques.forEach(r => {
+      if (pend.some(p => p.datos.clave === r.clave)) { r.porConfirmar = true; if (r.estado === 'ESPERA') r.estado = 'RECIBO'; }
+      else delete r.porConfirmar;
+    });
+  }
 
   // ---------- Pintar ----------
   function pintar(hora) {
+    if (!datos) return;
     el('hora').textContent = hora || '';
     el('subtitulo').textContent = 'Pedidos que vienen en camino a ' + C.Sesion.actual.contexto.nombreCedi + ' · Toque una tarjeta para filtrar; tóquela otra vez para quitar el filtro.';
     const lista = datos.remolques;
@@ -144,9 +185,10 @@
     const docs = r => r.remisiones.length + (r.remisiones.length === 1 ? ' remisión' : ' remisiones') + ' · ' + r.documentos.length + (r.documentos.length === 1 ? ' documento' : ' documentos');
     const hoy = r => r.hoy ? '<span class="rec-hoy">HOY</span>' : '';
     const ubic = r => '<span class="rec-chip rec-c-' + r.grupoUbicacion + '">' + esc(r.observacion || NOMBRE_GRUPO[r.grupoUbicacion]) + '</span>';
-    const est = r => '<span class="rec-chip rec-c-' + r.estado + '">' + NOMBRE_ESTADO[r.estado] + '</span>';
+    const est = r => '<span class="rec-est"><span class="rec-chip rec-c-' + r.estado + '">' + NOMBRE_ESTADO[r.estado] + '</span>' +
+      (r.porConfirmar ? '<small class="rec-conf">por confirmar</small>' : '') + '</span>';
     el('filas').innerHTML = lista.map(r => '<tr>' +
-      '<td><b>' + esc(r.remolque || 'Sin remolque') + '</b>' + hoy(r) + '<small>' + esc([r.placa, r.conductor.split('/').pop()].filter(Boolean).join(' · ')) + '</small></td>' +
+      '<td><b>' + esc(r.remolque || 'Sin remolque') + '</b>' + hoy(r) + '<small>' + esc([r.placa, String(r.conductor || '').split('/').pop()].filter(Boolean).join(' · ')) + '</small></td>' +
       '<td><b>' + docs(r) + '</b><small>' + esc(r.remisiones.join(' · ')) + '</small>' + trae(r) + '</td>' +
       '<td>' + esc([r.centro, r.suministrador].filter(Boolean).join(' ')) + '</td>' +
       '<td>' + esc(r.tipoAlmacenamiento) + '</td>' +
@@ -202,37 +244,118 @@
     capa.innerHTML = '<div class="rec-hoja" role="dialog" aria-modal="true">' +
       '<h3>¿' + (r.estado === 'RECIBO' ? 'Continuar' : 'Iniciar') + ' el recibo del remolque ' + esc(r.remolque) + '?</h3>' +
       '<p><b>' + r.remisiones.length + (r.remisiones.length === 1 ? ' remisión' : ' remisiones') + ' · ' + r.documentos.length + (r.documentos.length === 1 ? ' documento' : ' documentos') + '</b> en este remolque.<br>' +
-      (r.estado === 'RECIBO' ? 'El recibo ya está abierto: se continúa el mismo.' : 'El pedido pasará a «En recibo».') +
-      ' CIGAA guardará en este celular lo necesario para trabajar sin internet.</p>' +
-      '<div data-r="resultado"></div>' +
+      (r.estado === 'RECIBO' ? 'El recibo ya está abierto: se continúa el mismo.' : 'El pedido pasará a «En recibo».') + '</p>' +
       '<button type="button" class="btn" data-r="si">' + (r.estado === 'RECIBO' ? 'Continuar recibo' : 'Iniciar recibo') + '</button>' +
       '<button type="button" class="btn sec" data-r="no">Cancelar</button></div>';
     document.body.appendChild(capa);
     const cerrar = () => capa.remove();
     capa.addEventListener('click', e => { if (e.target === capa) cerrar(); });
     capa.querySelector('[data-r="no"]').addEventListener('click', cerrar);
-    const si = capa.querySelector('[data-r="si"]');
-    si.addEventListener('click', () => {
-      if (si.dataset.listo) return cerrar();
-      si.disabled = true;
-      C.conGoogle(llamar => llamar('recepcionIniciar', C.Sesion.actual.token, r.clave), { texto: 'Preparando el recibo para trabajar sin conexión…' })
-        .then(async res => {
-          if (res.programacion) recibirProgramacion(res.programacion);   // la lista queda al día en el mismo viaje
-          if (res.rechazo) { cerrar(); return C.mensaje('No se pudo iniciar el recibo', res.rechazo); }
-          const p = res.paquete;
-          await C.Almacen.guardar('recibos', Object.assign({ id: p.recepcion.id, dni: C.Sesion.actual.dni, guardado: Date.now() }, p));
-          await C.Almacen.guardar('estado', { clave: 'recibo_activo_' + C.Sesion.actual.dni, id: p.recepcion.id });
-          if (!res.programacion) { r.estado = 'RECIBO'; pintar(el('hora').textContent); }
-          const union = res.continua && res.iniciadoPor && res.iniciadoPor !== C.Sesion.actual.contexto.nombre
-            ? 'Se unió al recibo que inició ' + esc(res.iniciadoPor) + '.<br>' : '';
-          capa.querySelector('[data-r="resultado"]').innerHTML = '<div class="rec-listo">✓<span>' + union + '<b>Datos guardados en el celular.</b> Listo para trabajar sin conexión: ' +
-            p.maestro.length + ' materiales del maestro y ' + p.recepcion.documentos.length + ' documento(s) para la validación interna.<br>El conteo en ciego llega en la entrega 2.2.</span></div>';
-          capa.querySelector('[data-r="no"]').hidden = true;
-          si.textContent = 'Aceptar';
-          si.dataset.listo = '1';
-        })
-        .catch(err => { cerrar(); C.manejarError(err); })
-        .finally(() => { si.disabled = false; });
-    });
+    capa.querySelector('[data-r="si"]').addEventListener('click', () => { cerrar(); iniciar(r); });
   }
+
+  /**
+   * Inicia al instante en el equipo y confirma con Google por detrás, en el mismo toque
+   * (si el enlace no está abierto, Chrome solo deja abrirlo ahora).
+   */
+  function iniciar(r) {
+    const paquete = paqueteLocal(r);
+    if (!paquete) return iniciarDirecto(r);       // sin datos por adelantado (p. ej. primera vez): camino directo
+    const s = C.Sesion.actual;
+    const local = guardarLocal(r, paquete);
+    r.estado = 'RECIBO';
+    r.porConfirmar = true;
+    pintar(el('hora').textContent);
+    C.toast('Recibo de ' + (r.remolque || 'remolque') + ' iniciado. Listo para trabajar sin conexión.');
+    if (!navigator.onLine) { local.catch(err => C.manejarError(err)); return; }
+    C.conGoogle(async llamar => {
+      await local;
+      const t = await C.enviarPendientes(llamar);
+      const prog = await llamar('recepcionProgramacion', s.token, base ? base.firma : '');
+      return { t: t, prog: prog };
+    }, { fondo: true, texto: 'Confirmando el recibo con Google' })
+      .then(async res => {
+        await recibirProgramacion(res.prog);
+        if (res.t.avisos.length) C.mensaje('Revise el recibo', res.t.avisos.join('\n'), 'error');
+      })
+      .catch(err => {
+        if (err && (err.tipo === 'SESION' || err.tipo === 'CLAVE')) return C.manejarError(err);
+        C.toast('El recibo quedó guardado en el equipo; se confirmará con Google al sincronizar.');
+      });
+  }
+
+  /** Arma el paquete con lo descargado por adelantado; null si falta algo. */
+  function paqueteLocal(r) {
+    if (!base || !datos || !datos.esperados) return null;
+    const esperados = [];
+    for (const d of r.documentos) {
+      const lista = datos.esperados[d];
+      if (!lista || !lista.length) return null;
+      lista.forEach(e => esperados.push({ d: d, m: e[0], n: e[1], c: e[2], u: e[3] }));
+    }
+    const s = C.Sesion.actual;
+    return {
+      version: C.versiones.Recepción, descargado: Date.now(), dni: s.dni, cedi: s.contexto.cedi,
+      recepcion: {
+        clave: r.clave, remolque: r.remolque, placa: r.placa, remisiones: r.remisiones, documentos: r.documentos,
+        suministrador: r.suministrador, tipoAlmacenamiento: r.tipoAlmacenamiento, envasesEsperados: r.envases
+      },
+      esperados: esperados,   // solo para la validación interna: nunca se muestran
+      maestro: base.maestro, embalajes: base.embalajes, reglasCodigo: base.reglasCodigo, config: base.config
+    };
+  }
+
+  /** Guarda el recibo en el equipo y deja el registro para Google (uno solo por remolque mientras no se confirme). */
+  async function guardarLocal(r, paquete) {
+    const s = C.Sesion.actual;
+    const pend = (await C.Pendientes.lista()).find(p => p.tipo === TIPO_INICIO && p.datos.clave === r.clave);
+    const existentes = (await C.Almacen.porDni('recibos', s.dni)) || [];
+    let rec = existentes.find(x => x.recepcion && x.recepcion.clave === r.clave && !x.anulado && !x.cerrado);
+    if (!rec) {
+      const id = 'L-' + crypto.randomUUID();
+      rec = Object.assign({ id: id, dni: s.dni, guardado: Date.now(), idServidor: null, confirmado: false }, paquete);
+      rec.recepcion.id = id;
+    } else {
+      const id = rec.id;
+      Object.assign(rec, paquete, { id: id, guardado: Date.now() });
+      rec.recepcion.id = id;
+    }
+    await C.Almacen.guardar('recibos', rec);
+    await C.Almacen.guardar('estado', { clave: 'recibo_activo_' + s.dni, id: rec.id });
+    if (!pend && !rec.confirmado) await C.Pendientes.agregar(TIPO_INICIO, { clave: r.clave, idLocal: rec.id, inicio: new Date().toISOString() });
+    return rec;
+  }
+
+  // Respuesta de Google al registro RECEPCION_INICIO (por detrás o al tocar Sincronizar).
+  C.trasSincronizar[TIPO_INICIO] = async (res, item) => {
+    const rec = await C.Almacen.leer('recibos', item.datos.idLocal);
+    if (!rec) return;
+    if (res.estado === 'CONFIRMADO' || res.estado === 'DUPLICADO') {
+      rec.idServidor = res.idRecepcion || rec.idServidor;
+      rec.confirmado = true;
+      rec.iniciadoPor = res.continua ? res.iniciadoPor : '';
+    } else if (res.estado === 'REVISAR') {
+      rec.anulado = res.mensaje || 'Google no confirmó el recibo.';
+      const activo = await C.Almacen.leer('estado', 'recibo_activo_' + rec.dni);
+      if (activo && activo.id === rec.id) await C.Almacen.borrar('estado', 'recibo_activo_' + rec.dni);
+    } else return;
+    await C.Almacen.guardar('recibos', rec);
+  };
+
+  /** Camino directo (sin datos por adelantado): Google inicia y devuelve el paquete en un solo viaje. */
+  function iniciarDirecto(r) {
+    const s = C.Sesion.actual;
+    C.conGoogle(llamar => llamar('recepcionIniciar', s.token, r.clave), { texto: 'Preparando el recibo para trabajar sin conexión…' })
+      .then(async res => {
+        if (res.programacion) await recibirProgramacion(res.programacion);
+        if (res.rechazo) return C.mensaje('No se pudo iniciar el recibo', res.rechazo);
+        const p = res.paquete;
+        p.recepcion.clave = r.clave;
+        await C.Almacen.guardar('recibos', Object.assign({ id: p.recepcion.id, dni: s.dni, guardado: Date.now(), idServidor: p.recepcion.id, confirmado: true }, p));
+        await C.Almacen.guardar('estado', { clave: 'recibo_activo_' + s.dni, id: p.recepcion.id });
+        C.toast((res.continua && res.iniciadoPor && res.iniciadoPor !== s.contexto.nombre ? 'Se unió al recibo que inició ' + res.iniciadoPor + '. ' : 'Recibo iniciado. ') + 'Listo para trabajar sin conexión.');
+      })
+      .catch(err => C.manejarError(err));
+  }
+
 })();

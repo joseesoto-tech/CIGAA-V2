@@ -71,3 +71,6 @@
   .rec-tabla { display: none; }
   .rec-lista { display: flex; }
 }
+.rec-est { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.rec-card .rec-est { align-items: flex-end; }
+.rec-conf { font-size: 11px; color: var(--texto2); }

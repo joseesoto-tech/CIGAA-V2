@@ -139,6 +139,10 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
             Cambiar contraseña
           </button>
+          <button type="button" class="mu-item" role="menuitem" data-vista="preferencias">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+            Preferencias
+          </button>
         </div>
       </div>
     </div>
@@ -172,6 +176,23 @@
           <p id="saludoSub"></p>
         </div>
         <div class="tarjetas" id="tarjetasModulos"></div>
+      </section>
+
+      <section class="vista" id="vista-preferencias" hidden>
+        <div class="panel-form">
+          <h2>Preferencias</h2>
+          <p class="sub">Se guardan en este equipo, solo para su usuario.</p>
+          <label for="prefProgramacion">Actualizar la Programación de recepción</label>
+          <div class="campo"><select id="prefProgramacion">
+            <option value="5">Cada 5 minutos</option>
+            <option value="10">Cada 10 minutos (recomendado)</option>
+            <option value="30">Cada 30 minutos</option>
+            <option value="60">Cada hora</option>
+            <option value="0">Solo cuando toque Actualizar</option>
+          </select></div>
+          <p class="sub">Al volver a la pantalla, si la última consulta es más reciente que este tiempo, se muestra al instante sin conectarse a Google. Recibir siempre consulta el estado real en Google.</p>
+          <div class="mensaje" id="msjPref" hidden></div>
+        </div>
       </section>
 
       <section class="vista" id="vista-clave" hidden>

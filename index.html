@@ -123,9 +123,22 @@
     <div class="der">
       <div class="chip" id="chipConexion"><span class="punto"></span><span>Con conexión</span></div>
       <label class="chip chip-cedi solo-pc"><span class="sr">CEDI</span><select id="selectorCedi" aria-label="CEDI"></select></label>
-      <div class="usuario">
-        <div class="av" id="avatar">--</div>
-        <div class="solo-pc"><b id="nombreUsuario"></b><span id="rolUsuario"></span></div>
+      <div class="usuario-caja">
+        <button type="button" class="usuario" id="btnUsuario" aria-haspopup="true" aria-expanded="false" aria-controls="menuUsuario">
+          <span class="av" id="avatar">--</span>
+          <span class="solo-pc usuario-txt"><b id="nombreUsuario"></b><span id="rolUsuario"></span></span>
+          <svg class="flecha solo-pc" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="menu-usuario" id="menuUsuario" role="menu" hidden>
+          <div class="mu-cab">
+            <span class="av av-azul" id="muAvatar">--</span>
+            <div><b id="muNombre"></b><span id="muRol"></span><span id="muCedi"></span></div>
+          </div>
+          <button type="button" class="mu-item" role="menuitem" data-vista="clave">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+            Cambiar contraseña
+          </button>
+        </div>
       </div>
     </div>
   </header>
@@ -138,11 +151,6 @@
         <label class="cedi-movil">CEDI<select id="selectorCediMovil" aria-label="CEDI"></select></label>
       </div>
       <div id="menuItems"></div>
-      <h6>CUENTA</h6>
-      <button type="button" class="item" data-vista="clave" title="Cambiar contraseña">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-        <span class="txt">Cambiar contraseña</span>
-      </button>
       <div class="abajo">
         <button type="button" class="item sinc" id="btnSincronizar" title="Sincronizar">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5L20 16M20 20v-4h-4"/></svg>

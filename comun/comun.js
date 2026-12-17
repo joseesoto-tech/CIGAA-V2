@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
-  const VERSION_APP = '2.1.3';
+  const VERSION_APP = '2.1.4';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
@@ -142,7 +142,16 @@
       this.prepararEspera();
       const url = CONF.URL_PUERTA + (CONF.URL_PUERTA.indexOf('?') === -1 ? '?' : '&') +
         'modo=app&n=' + this.nonce + '&ao=' + encodeURIComponent(location.origin);
-      this.popup = window.open(url, 'cigaa_puerta');
+      // En PC: ventana pequeña en la esquina (la app sigue a la vista con su mensaje de espera), no una pestaña nueva.
+      // En celular el navegador siempre usa una pestaña.
+      let rasgos;
+      if (window.matchMedia('(min-width: 901px)').matches) {
+        const an = 420, al = 330;
+        const x = Math.max(0, (window.screenX || 0) + (window.outerWidth || screen.width) - an - 24);
+        const y = Math.max(0, (window.screenY || 0) + (window.outerHeight || screen.height) - al - 48);
+        rasgos = 'popup=yes,width=' + an + ',height=' + al + ',left=' + x + ',top=' + y;
+      }
+      this.popup = rasgos ? window.open(url, 'cigaa_puerta', rasgos) : window.open(url, 'cigaa_puerta');
       if (!this.popup) return Promise.reject(new Error('PUERTA: Chrome bloqueó la ventana de Google. Permita las ventanas emergentes para CIGAA e intente de nuevo.'));
       const espera = this.listo;
       return new Promise((ok, falla) => {
@@ -363,7 +372,8 @@
       if (n === undefined) n = Number($('badgePendientes').textContent) || 0;
       const en = navigator.onLine;
       const hasta = hora_(Sesion.actual.expira);
-      $('pieIzq').textContent = 'CIGAA – Control Interno de Gestión de Almacenamiento Alpina · Versión ' + VERSION_APP;
+      const mods = Object.keys(window.CIGAA.versiones || {}).map(k => k + ' ' + window.CIGAA.versiones[k]).join(' · ');
+      $('pieIzq').textContent = 'CIGAA – Control Interno de Gestión de Almacenamiento Alpina · Versión ' + VERSION_APP + (mods ? ' · ' + mods : '');
       $('pieDer').innerHTML = '<i class="' + (en ? '' : 'off') + '"></i><span>' +
         (en ? '<span class="largo">Puede trabajar sin conexión hasta </span><span class="solo-corto">Sesión hasta </span>' : 'Sesión sin conexión hasta ') +
         '<b>' + esc(hasta) + '</b><span class="sep2"> | </span><b>' + n + '</b> pendientes<span class="largo"> por sincronizar</span></span>';
@@ -549,6 +559,7 @@
       if (def.alCrear) def.alCrear(document.getElementById('vista-' + id));
     },
     icono: icono,
+    versiones: {},          // cada capítulo anota su versión (se ve en el pie)
     mostrarVista: id => Interfaz.mostrarVista(id),
     manejarError: manejarError, normalizarError: normalizarError_, mensaje: mensaje, mensajeEn: mensajeEn, toast: toast,
     acceso: null,           // lo define usuarios-acceso.js

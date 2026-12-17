@@ -24,12 +24,7 @@
 .rec-busq label { margin-bottom: 4px; }
 .rec-busq input { width: 100%; height: 40px; border: 1px solid var(--borde); border-radius: 8px; padding: 0 10px; font-size: 14px; background: #fff; color: var(--texto); }
 .rec-busq input:focus { outline: none; border-color: var(--azul); box-shadow: 0 0 0 3px rgba(0,114,188,.12); }
-.rec-mat { display: flex; gap: 6px; }
-.rec-mat input { flex: 1; min-width: 0; }
-.rec-mat .rec-bt { height: 40px; }
-.rec-filtro-mat { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -6px 0 12px; font-size: 13px; color: var(--texto2); }
-.rec-filtro-mat button { border: 1px solid var(--borde); background: #fff; border-radius: 99px; padding: 4px 10px; font-size: 12px; cursor: pointer; color: var(--texto); }
-.rec-filtro-mat button.sel { border-color: var(--azul); background: var(--azul-s); color: var(--azul-o); font-weight: 700; }
+.rec-trae { display: block; margin-top: 3px; color: var(--azul-o); font-weight: 700; font-size: 12px; }
 
 .rec-tabla { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--borde); border-radius: 10px; overflow: hidden; font-size: 13px; }
 .rec-tabla th { background: #F4F7FA; color: var(--texto2); font-size: 11px; text-transform: uppercase; letter-spacing: .3px; text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--borde); white-space: nowrap; }

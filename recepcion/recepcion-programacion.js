@@ -2,7 +2,7 @@
  * CIGAA · recepcion/recepcion-programacion.js · Capítulo 2.1: Programación de recepción
  * --------------------------------------------------------------------------------------
  * Lista por remolque, 6 etiquetas que filtran (tocar otra vez quita el filtro),
- * búsqueda por remisión, remolque y material, e inicio del recibo con descarga
+ * búsqueda inmediata por remisión, remolque y material (en el equipo, sin consultar a Google), e inicio del recibo con descarga
  * al celular de todo lo necesario para trabajar sin internet.
  */
 (function () {
@@ -23,8 +23,6 @@
 
   let datos = null;            // respuesta de recepcionProgramacion
   let filtro = '';             // etiqueta activa
-  let materialFiltro = null;   // { material, descripcion, documentos }
-  let materiales = [];         // resultados de la búsqueda por material
   let raiz = null;
   const $ = sel => raiz.querySelector(sel);
 
@@ -37,9 +35,8 @@
     <div class="rec-busq">
       <div><label>Remisión</label><input data-r="remision" inputmode="search" placeholder="Número de remisión" autocomplete="off"></div>
       <div><label>Remolque</label><input data-r="remolque" inputmode="search" placeholder="Número de remolque" autocomplete="off"></div>
-      <div><label>Material</label><div class="rec-mat"><input data-r="material" inputmode="search" placeholder="Código o descripción" autocomplete="off"><button type="button" class="rec-bt" data-r="buscarMat">Buscar</button></div></div>
+      <div><label>Material</label><input data-r="material" inputmode="search" placeholder="Código o descripción" autocomplete="off"></div>
     </div>
-    <div class="rec-filtro-mat" data-r="filtroMat" hidden></div>
     <table class="rec-tabla">
       <thead><tr><th>Remolque · Placa</th><th>Remisiones / Documentos</th><th>Suministrador</th><th>Almac.</th><th>Llegada estimada</th><th>Ubicación</th><th>Estado</th><th></th></tr></thead>
       <tbody data-r="filas"></tbody>
@@ -101,12 +98,11 @@
     el('kpis').innerHTML = ETIQUETAS.map(k =>
       '<button type="button" class="rec-k ' + k.clase + (filtro === k.id ? ' sel' : '') + '" data-filtro="' + k.id + '" aria-pressed="' + (filtro === k.id) + '">' +
       '<span>' + k.titulo + '</span><b>' + cuenta(k.id) + '</b><small>' + k.texto + '</small></button>').join('');
-    pintarFiltroMaterial();
     pintarLista();
   }
 
   function visibles() {
-    const qRem = norm(el('remision').value), qTra = norm(el('remolque').value);
+    const qRem = norm(el('remision').value), qTra = norm(el('remolque').value), qMat = norm(el('material').value);
     return datos.remolques.filter(r => {
       if (filtro) {
         if (['ESPERA', 'RECIBO', 'RECIBIDO'].indexOf(filtro) !== -1) { if (r.estado !== filtro) return false; }
@@ -114,7 +110,7 @@
       }
       if (qRem && !r.remisiones.some(x => norm(x).indexOf(qRem) !== -1)) return false;
       if (qTra && norm(r.remolque).indexOf(qTra) === -1) return false;
-      if (materialFiltro && !r.documentos.some(d => materialFiltro.documentos.indexOf(d) !== -1)) return false;
+      if (qMat && !coincidencias(r, qMat).length) return false;
       return true;
     }).sort((a, b) => orden(a) - orden(b));
   }
@@ -132,7 +128,7 @@
     const est = r => '<span class="rec-chip rec-c-' + r.estado + '">' + NOMBRE_ESTADO[r.estado] + '</span>';
     el('filas').innerHTML = lista.map(r => '<tr>' +
       '<td><b>' + esc(r.remolque || 'Sin remolque') + '</b>' + hoy(r) + '<small>' + esc([r.placa, r.conductor.split('/').pop()].filter(Boolean).join(' · ')) + '</small></td>' +
-      '<td><b>' + docs(r) + '</b><small>' + esc(r.remisiones.join(' · ')) + '</small></td>' +
+      '<td><b>' + docs(r) + '</b><small>' + esc(r.remisiones.join(' · ')) + '</small>' + trae(r) + '</td>' +
       '<td>' + esc([r.centro, r.suministrador].filter(Boolean).join(' ')) + '</td>' +
       '<td>' + esc(r.tipoAlmacenamiento) + '</td>' +
       '<td>' + esc(r.llegada) + '</td>' +
@@ -140,7 +136,7 @@
     el('lista').innerHTML = lista.map(r => '<div class="rec-card">' +
       '<div class="rec-f"><b>Remolque ' + esc(r.remolque || '—') + hoy(r) + '</b>' + (r.estado === 'ESPERA' ? ubic(r) : est(r)) + '</div>' +
       '<div class="rec-det">' + docs(r) + '<br>' + esc([r.suministrador, r.tipoAlmacenamiento, r.llegada ? 'Llegada ' + r.llegada : ''].filter(Boolean).join(' · ')) + '</div>' +
-      boton(r) + '</div>').join('');
+      trae(r) + boton(r) + '</div>').join('');
     if (!lista.length) mostrarVacio(datos.remolques.length ? 'No hay remolques con esos filtros.' : 'No hay pedidos programados.');
     else el('vacio').hidden = true;
   }
@@ -152,14 +148,17 @@
     el('lista').innerHTML = '';
   }
 
-  function pintarFiltroMaterial() {
-    const caja = el('filtroMat');
-    if (!materiales.length && !materialFiltro) { caja.hidden = true; return; }
-    caja.hidden = false;
-    caja.innerHTML = 'Material: ' + materiales.map(m =>
-      '<button type="button" data-mat="' + esc(m.material) + '" class="' + (materialFiltro && materialFiltro.material === m.material ? 'sel' : '') + '">' +
-      esc(m.material + ' · ' + m.descripcion) + ' (' + m.documentos.length + ' doc.)</button>').join('') +
-      ' <button type="button" data-mat="">✕ Quitar</button>';
+  // Materiales del remolque que coinciden: código que empieza por el texto o descripción que lo contiene.
+  function coincidencias(r, q) {
+    return (r.materiales || []).filter(m => norm(m[0]).indexOf(q) === 0 || norm(m[1]).indexOf(q) !== -1);
+  }
+
+  // Línea "Trae: …" bajo el remolque cuando se filtra por material.
+  function trae(r) {
+    const q = norm(el('material').value);
+    if (!q) return '';
+    const c = coincidencias(r, q);
+    return '<small class="rec-trae">Trae: ' + esc(c.slice(0, 2).map(m => m[0] + ' · ' + m[1]).join(' | ')) + (c.length > 2 ? ' y ' + (c.length - 2) + ' más' : '') + '</small>';
   }
 
   function norm(v) { return String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim(); }
@@ -169,32 +168,11 @@
     raiz.addEventListener('click', e => {
       const k = e.target.closest('[data-filtro]');
       if (k) { filtro = filtro === k.dataset.filtro ? '' : k.dataset.filtro; return pintar(el('hora').textContent); }
-      const m = e.target.closest('[data-mat]');
-      if (m) {
-        if (!m.dataset.mat) { materiales = []; materialFiltro = null; el('material').value = ''; }
-        else materialFiltro = materiales.find(x => x.material === m.dataset.mat) || null;
-        return pintar(el('hora').textContent);
-      }
       const r = e.target.closest('[data-recibir]');
       if (r) return confirmar(datos.remolques.find(x => x.clave === r.dataset.recibir));
     });
     el('actualizar').addEventListener('click', () => actualizar());
-    ['remision', 'remolque'].forEach(n => el(n).addEventListener('input', () => { if (datos) pintarLista(); }));
-    el('buscarMat').addEventListener('click', buscarMaterial);
-    el('material').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); buscarMaterial(); } });
-  }
-
-  function buscarMaterial() {
-    const q = el('material').value.trim();
-    if (q.length < 2) return C.toast('Escriba al menos 2 caracteres del material.');
-    C.conGoogle(llamar => llamar('recepcionBuscarMaterial', C.Sesion.actual.token, q), { texto: 'Buscando el material…' })
-      .then(r => {
-        materiales = r.materiales || [];
-        materialFiltro = materiales.length === 1 ? materiales[0] : null;
-        if (!materiales.length) C.toast('Ningún pedido trae ese material.');
-        pintar(el('hora').textContent);
-      })
-      .catch(err => C.manejarError(err));
+    ['remision', 'remolque', 'material'].forEach(n => el(n).addEventListener('input', () => { if (datos) pintarLista(); }));
   }
 
   // ---------- Iniciar o continuar el recibo ----------

@@ -52,7 +52,6 @@
     <div class="rec-lista" data-r="lista"></div>
     <div class="rec-vacio" data-r="vacio" hidden></div>`;
 
-  C.versiones.Recepción = '2.1.4';
 
   C.registrarVista('programacion', {
     titulo: 'Programación de recepción',

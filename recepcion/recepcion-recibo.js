@@ -18,7 +18,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.2.0';
+  C.versiones.Recibo = '2.2.3';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -29,22 +29,24 @@
   let f = nuevoFormulario();   // conteo en curso
   let abiertos = {};           // materiales desplegados en la lista
 
+  /** Año precargado: el año en curso; desde el 1 de diciembre, el siguiente (la mercancía ya vence el otro año). */
+  function anioSugerido() { const h = new Date(); return String(h.getMonth() === 11 ? h.getFullYear() + 1 : h.getFullYear()); }
   function nuevoFormulario() {
     return { material: '', descripcion: '', codigoLeido: '', encontrado: true, esperado: false, almac: '',
-      dia: '', mes: '', anio: '', noAplica: false, embalaje: '', unidadesEmb: '', embalajes: '', sueltas: '',
-      sueltasOtroEmb: false, ubicacion: 'RECIBO', reemplaza: null, conteo: 1 };
+      dia: '', mes: '', anio: anioSugerido(), noAplica: false, embalaje: '', unidadesEmb: '', embalajes: '', sueltas: '',
+      sueltasOtroEmb: true, ubicacion: 'RECIBO', reemplaza: null, conteo: 1 };
   }
 
   const HTML = `
   <div class="rc-cab">
     <div><span>REMOLQUE</span><b data-r="remolque">—</b><small data-r="docs"></small></div>
-    <div class="rc-der"><b data-r="avance">0%</b><small>avance</small>
-      <button type="button" class="rc-estibas" data-r="estibas">Estibas</button></div>
+    <div class="rc-der"><b data-r="avance">0%</b><small>avance</small></div>
   </div>
   <div class="rc-cuerpo" data-r="cuerpo">
     <label class="rc-et"><span class="rc-paso">1</span> Material</label>
     <div class="rc-scan">
       <input data-r="material" inputmode="search" autocomplete="off" placeholder="Escanee, código o nombre">
+      <button type="button" class="rc-borrar" data-r="borrarMat" aria-label="Borrar el material">×</button>
       <button type="button" data-r="camara" aria-label="Escanear con la cámara"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10 8v8M14 8v8M17 8v8"/></svg></button>
     </div>
     <div data-r="resultados" class="rc-resultados" hidden></div>
@@ -65,19 +67,21 @@
 
     <div class="rc-sec"><label class="rc-et"><span class="rc-paso">4</span> Cantidad</label>
       <div class="rc-cant">
-        <div><small>Embalajes</small><input data-r="nEmb" inputmode="numeric" maxlength="6"></div><i>×</i>
-        <div><small>Und. x embalaje</small><input data-r="uEmb" inputmode="numeric" maxlength="6"></div><i>+</i>
+        <div><small>Und. x embalaje</small><input data-r="uEmb" inputmode="numeric" maxlength="6"></div><i>×</i>
+        <div><small>Embalajes</small><input data-r="nEmb" inputmode="numeric" maxlength="6"></div><i>+</i>
         <div><small>Und. sueltas</small><input data-r="sueltas" inputmode="numeric" maxlength="6"></div>
+        <label class="rc-caja" data-r="otroFila" title="Las sueltas llegaron en otro embalaje: suma 1 envase"><small>Envase</small><input type="checkbox" data-r="otroEmb" checked><span>✓</span></label>
       </div>
-      <label class="rc-check" data-r="otroFila" hidden><input type="checkbox" data-r="otroEmb"> Las sueltas llegaron en otro embalaje (sumar 1 envase)</label>
       <div class="rc-total" data-r="total">Total: <b>0 unidades</b></div>
     </div>
 
     <div class="rc-sec"><label class="rc-et"><span class="rc-paso">5</span> Ubicación</label>
       <div class="rc-opc rc-opc3" data-r="ubicaciones"></div></div>
 
-    <button type="button" class="btn rc-confirmar" data-r="confirmar"><span class="rc-paso rc-paso-b">6</span> Confirmar recibido</button>
-    <button type="button" class="btn sec rc-cancelar" data-r="cancelarEdicion" hidden>Cancelar la corrección</button>
+    <div class="rc-botones">
+      <button type="button" class="btn sec rc-cancelar" data-r="cancelar">Cancelar</button>
+      <button type="button" class="btn rc-confirmar" data-r="confirmar"><span class="rc-paso rc-paso-b">6</span> <span data-r="txtConfirmar">Confirmar recibido</span></button>
+    </div>
 
     <div class="rc-reg"><h4>LO CONTADO EN ESTE REMOLQUE</h4><div data-r="lista"></div></div>
     <button type="button" class="btn sec" data-r="terminar">Terminar conteo</button>
@@ -116,8 +120,17 @@
     el('remolque').textContent = rec.recepcion.remolque || '—';
     el('docs').textContent = (rec.recepcion.documentos || []).length + ' documento(s)';
     pintarOpciones();
+    pintarEstibas();
     pintarTodo();
     traerDelServidor();
+    // Conteo a medio llenar antes de una recarga: continuar o descartar.
+    const b = leerBorrador();
+    if (b && b.clave === rec.recepcion.clave && b.f && (b.f.material || b.f.embalajes || b.f.sueltas)) {
+      preguntar('Tiene un conteo sin confirmar', (b.f.material ? 'Material ' + b.f.material + '. ' : '') + '¿Lo continúa o lo descarta?', 'Continuar el conteo', () => restaurar(b));
+      const capa = document.querySelector('.rec-capa:last-child');
+      const no = capa && capa.querySelector('[data-h="no"]');
+      if (no) { no.textContent = 'Descartar'; no.addEventListener('click', () => { try { localStorage.removeItem(claveBorrador()); } catch (e) { /* sin acción */ } }); }
+    }
   }
 
   function vacio(html) {
@@ -148,7 +161,9 @@
     el('anio').innerHTML = '<option value="">—</option>' + Array.from({ length: 8 }, (_, i) => hoy.getFullYear() - 2 + i).map(a => '<option>' + a + '</option>').join('');
     const cfg = rec.config || {};
     const emb = (cfg.embalajes && cfg.embalajes.length ? cfg.embalajes : [{ clave: 'CUBETA GRANDE', nombre: 'Cubeta grande' }, { clave: 'CUBETA MEDIANA', nombre: 'Cubeta mediana' }, { clave: 'CUBETA PEQUENA', nombre: 'Cubeta pequeña' }, { clave: 'CAJAS', nombre: 'Cajas' }, { clave: 'FARDOS', nombre: 'Fardos' }]);
-    el('embalajes').innerHTML = emb.map(e => '<button type="button" data-emb="' + esc(clave(e.clave)) + '" data-nombre="' + esc(e.nombre) + '">' + esc(e.nombre) + '</button>').join('');
+    el('embalajes').innerHTML = emb.map(e => '<button type="button" data-emb="' + esc(clave(e.clave)) + '" data-nombre="' + esc(e.nombre) + '">' + esc(e.nombre) + '</button>').join('') +
+      '<button type="button" class="rc-btn-est" data-r="estibas">Estibas<small data-r="estResumen">sin registrar</small></button>';
+    el('anio').value = f.anio || '';
     el('ubicaciones').innerHTML = [['RECIBO', 'Recibo'], ['PICKING', 'Picking'], ['FECHA CORTA', 'Fecha corta']]
       .map(u => '<button type="button" data-ubic="' + u[0] + '">' + u[1] + '</button>').join('');
   }
@@ -227,14 +242,18 @@
     const card = el('matcard');
     card.hidden = !f.material;
     if (!f.material) return;
-    card.className = 'rc-mat' + (!f.encontrado ? ' desc' : !f.esperado ? ' sob' : '');
+    const x = maestroDe(f.material);
+    card.className = 'rc-mat' + (!f.encontrado ? ' desc' : '');
+    // Solo las propiedades del material (decisión de José): nada sobre si viene o no en el remolque.
     card.innerHTML = !f.encontrado
       ? '<b>' + esc(f.material) + '</b>⚠ Validar el material, no está en la base de datos. Puede continuar: se avisa al líder y queda como novedad.'
-      : '<b>' + esc(f.material) + ' · ' + esc(f.descripcion) + '</b>' + esc(f.almac || '') +
-        (f.codigoLeido && f.codigoLeido !== f.material ? ' · Leído: ' + esc(f.codigoLeido) : '') +
-        (!f.esperado ? '<br>No viene en este remolque: quedará como sobrante.' : '');
+      : '<b>' + esc(f.material) + ' · ' + esc(f.descripcion) + '</b>' +
+        [x && x.a, x && x.f, x && x.e ? x.e.charAt(0) + x.e.slice(1).toLowerCase() + (x.uc ? ' de ' + x.uc + ' und' : '') : '']
+          .filter(Boolean).map(esc).join(' · ') +
+        (f.codigoLeido && f.codigoLeido !== f.material ? '<br>Leído: ' + esc(f.codigoLeido) : '');
     el('noAplicaFila').hidden = !(f.noAplica);
     el('noAplica').checked = f.noAplica;
+    guardarBorrador();
   }
 
   // ============================================================
@@ -290,7 +309,7 @@
   function calcularUnidades() {
     if (!f.material || !f.embalaje) return;
     const u = unidadesConocidas(f.material, f.embalaje);
-    f.unidadesEmb = u === '' ? '' : String(u);
+    f.unidadesEmb = u === '' ? '0' : String(u);          // sin coincidencia: cero y el cursor va a Und. x embalaje
     el('uEmb').value = f.unidadesEmb;
     pintarTotal();
   }
@@ -300,10 +319,50 @@
 
   function pintarTotal() {
     const emb = raiz.querySelector('[data-emb="' + f.embalaje + '"]');
-    el('otroFila').hidden = !(num(f.sueltas) > 0);
-    el('total').innerHTML = 'Total: <b>' + fmt(total()) + ' unidades</b>' +
-      (f.embalaje && envases() ? ' · envases: <b>' + envases() + ' ' + esc(emb ? emb.dataset.nombre.toLowerCase() : '') + '</b>' : '');
+    el('otroFila').classList.toggle('apagada', !(num(f.sueltas) > 0));
+    const t = total();
+    const caja = el('total');
+    let clase = '', nota = '';
+    // El total cambia de color con la novedad del material (lo ya contado + este conteo vs lo esperado).
+    if (f.material && t > 0) {
+      const ya = vigentes().filter(c => c.material === f.material && c.id !== f.reemplaza).reduce((a, c) => a + (Number(c.total) || 0), 0);
+      const esp = esperadoDe(f.material), suma = ya + t;
+      if (suma === esp) { clase = ' ok'; nota = 'Completo'; }
+      else if (suma < esp) { clase = ' fal'; nota = 'Faltante'; }
+      else { clase = ' sob'; nota = 'Sobrante'; }
+    }
+    caja.className = 'rc-total' + clase;
+    caja.innerHTML = 'Total: <b>' + fmt(t) + ' unidades</b>' +
+      (f.embalaje && envases() ? ' · envases: <b>' + envases() + ' ' + esc(emb ? emb.dataset.nombre.toLowerCase() : '') + '</b>' : '') +
+      (nota ? '<span class="rc-nov">' + nota + '</span>' : '');
+    guardarBorrador();
   }
+
+  // ---------- Conteo en curso: no se pierde si la página se recarga ----------
+  function claveBorrador() { return 'cigaa_borrador_' + (C.Sesion.actual ? C.Sesion.actual.dni : ''); }
+  function conDatos() { return !!(f.material || num(f.embalajes) || num(f.sueltas) || f.dia || f.embalaje); }
+  function guardarBorrador() {
+    try {
+      if (rec && conDatos()) localStorage.setItem(claveBorrador(), JSON.stringify({ clave: rec.recepcion.clave, f: f }));
+      else localStorage.removeItem(claveBorrador());
+    } catch (e) { /* sin acción */ }
+  }
+  function leerBorrador() { try { return JSON.parse(localStorage.getItem(claveBorrador()) || 'null'); } catch (e) { return null; } }
+  function restaurar(b) {
+    const g = b.f;
+    f = nuevoFormulario();
+    if (g.material) { elegirMaterial(g.material, g.codigoLeido); if (g.encontrado === false) { f.material = g.material; f.descripcion = g.descripcion; f.encontrado = false; pintarMaterial(); } }
+    Object.assign(f, { dia: g.dia, mes: g.mes, anio: g.anio, noAplica: g.noAplica, embalaje: g.embalaje, unidadesEmb: g.unidadesEmb,
+      embalajes: g.embalajes, sueltas: g.sueltas, sueltasOtroEmb: g.sueltasOtroEmb, ubicacion: g.ubicacion, reemplaza: g.reemplaza, conteo: g.conteo });
+    el('dia').value = f.dia || ''; el('mes').value = f.mes || ''; el('anio').value = f.anio || '';
+    el('uEmb').value = f.unidadesEmb || ''; el('nEmb').value = f.embalajes || ''; el('sueltas').value = f.sueltas || '';
+    el('otroEmb').checked = f.sueltasOtroEmb !== false;
+    raiz.querySelectorAll('[data-emb]').forEach(x => x.classList.toggle('sel', x.dataset.emb === f.embalaje));
+    el('txtConfirmar').textContent = f.reemplaza ? 'Guardar la corrección' : 'Confirmar recibido';
+    pintarFecha(); pintarTotal();
+  }
+  // Si la página se va a recargar o cerrar con un conteo a medio llenar, Chrome pide confirmarlo.
+  window.addEventListener('beforeunload', e => { if (visible() && conDatos()) { e.preventDefault(); e.returnValue = ''; } });
 
   // ============================================================
   // CONFIRMAR
@@ -394,14 +453,15 @@
 
   function limpiarFormulario() {
     ['material', 'nEmb', 'uEmb', 'sueltas'].forEach(k => { el(k).value = ''; });
-    ['dia', 'mes', 'anio'].forEach(k => { el(k).value = ''; });
-    el('otroEmb').checked = false;
+    ['dia', 'mes'].forEach(k => { el(k).value = ''; });
+    el('anio').value = f.anio || '';
+    el('otroEmb').checked = true;
     el('noAplica').checked = false;
     el('noAplicaFila').hidden = true;
     el('matcard').hidden = true;
     el('resultados').hidden = true;
-    el('cancelarEdicion').hidden = true;
-    el('confirmar').lastChild.textContent = ' Confirmar recibido';
+    el('txtConfirmar').textContent = 'Confirmar recibido';
+    try { localStorage.removeItem(claveBorrador()); } catch (e) { /* sin acción */ }
     raiz.querySelectorAll('[data-emb]').forEach(b => b.classList.remove('sel'));
     pintarFecha();
     pintarTotal();
@@ -488,10 +548,9 @@
     f.embalaje = b ? b.dataset.emb : '';
     f.embalajes = String(c.embalajes || ''); f.unidadesEmb = String(c.unidadesEmb || ''); f.sueltas = String(c.sueltas || '');
     f.sueltasOtroEmb = !!c.sueltasOtroEmb; f.ubicacion = c.ubicacion || 'RECIBO';
-    el('nEmb').value = f.embalajes; el('uEmb').value = f.unidadesEmb; el('sueltas').value = f.sueltas; el('otroEmb').checked = f.sueltasOtroEmb;
+    el('nEmb').value = f.embalajes; el('uEmb').value = f.unidadesEmb; el('sueltas').value = f.sueltas; el('otroEmb').checked = f.sueltasOtroEmb || !num(f.sueltas);
     pintarFecha(); pintarTotal();
-    el('cancelarEdicion').hidden = false;
-    el('confirmar').lastChild.textContent = ' Guardar la corrección';
+    el('txtConfirmar').textContent = 'Guardar la corrección';
     raiz.scrollIntoView({ behavior: 'smooth' });
     C.toast('Corrija lo necesario y guarde. El conteo anterior queda en el historial.');
   }
@@ -531,11 +590,21 @@
       capa.querySelectorAll('[data-est]').forEach(i => { est[i.dataset.est] = num(i.value); });
       rec.estibas = est;
       await C.Almacen.guardar('recibos', rec);
+      pintarEstibas();
       await C.Pendientes.agregar(T_ESTIBAS, { documentos: rec.recepcion.documentos, estibas: est });
       capa.remove();
       C.toast('Estibas guardadas.');
       enviar();
     });
+  }
+
+  function pintarEstibas() {
+    const e = rec.estibas || {};
+    const t = Object.keys(e).reduce((a, k) => a + (Number(e[k]) || 0), 0);
+    const r = el('estResumen');
+    if (r) r.textContent = t ? t + ' registradas' : 'sin registrar';
+    const b = el('estibas');
+    if (b) { b.classList.toggle('con', !!t); b.title = t ? Object.keys(e).filter(k => e[k]).map(k => k + ' ' + e[k]).join(', ') : ''; }
   }
 
   // ============================================================
@@ -613,17 +682,22 @@
       f.embalaje = b.dataset.emb;
       raiz.querySelectorAll('[data-emb]').forEach(x => x.classList.toggle('sel', x === b));
       calcularUnidades();
-      if (!num(f.unidadesEmb)) el('uEmb').focus(); else el('nEmb').focus();
+      if (!num(f.unidadesEmb)) { el('uEmb').focus(); el('uEmb').select(); } else el('nEmb').focus();
       pintarTotal();
     });
     el('nEmb').addEventListener('input', () => { f.embalajes = el('nEmb').value; pintarTotal(); });
+    ['dia', 'mes', 'anio'].forEach(k => el(k).addEventListener('change', () => guardarBorrador()));
     el('uEmb').addEventListener('input', () => { f.unidadesEmb = el('uEmb').value; pintarTotal(); });
     el('sueltas').addEventListener('input', () => { f.sueltas = el('sueltas').value; pintarTotal(); });
     el('otroEmb').addEventListener('change', () => { f.sueltasOtroEmb = el('otroEmb').checked; pintarTotal(); });
     el('ubicaciones').addEventListener('click', e => { const b = e.target.closest('[data-ubic]'); if (b && !b.disabled) { f.ubicacion = b.dataset.ubic; pintarUbicacion(f._forzada); } });
     el('confirmar').addEventListener('click', confirmar);
-    el('cancelarEdicion').addEventListener('click', () => { f = nuevoFormulario(); limpiarFormulario(); });
-    el('estibas').addEventListener('click', () => { if (rec) estibas(); });
+    el('cancelar').addEventListener('click', () => {
+      if (!conDatos()) return el('material').focus();
+      preguntar(f.reemplaza ? '¿Cancelar la corrección?' : '¿Cancelar este conteo?', 'Se borra lo que lleva escrito en pantalla. No se envía nada a Google.', 'Sí, cancelar', () => { f = nuevoFormulario(); limpiarFormulario(); el('material').focus(); });
+    });
+    el('borrarMat').addEventListener('click', () => { el('material').value = ''; limpiarMaterial(); el('resultados').hidden = true; pintarTotal(); el('material').focus(); });
+    el('embalajes').addEventListener('click', e => { if (e.target.closest('[data-r="estibas"]') && rec) estibas(); });
     el('terminar').addEventListener('click', () => C.mensaje('Terminar conteo', 'La revisión del conteo y el cierre del recibo llegan en la entrega 2.2b. Por ahora todo lo contado ya queda guardado en Google.'));
     el('lista').addEventListener('click', e => {
       const c = e.target.closest('[data-corregir]'), a = e.target.closest('[data-anular]');

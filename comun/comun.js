@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
-  const VERSION_APP = '2.2.0';
+  const VERSION_APP = '2.2.3';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
@@ -257,11 +257,15 @@
   // Si config.js no tiene URL_API, se usa la Puerta como antes.
   // ============================================================
   const Api = {
-    fallo: false,          // la vía directa falló en este equipo: se usa la ventana de Google
+    // Una falla suelta (señal débil en la cava) NO cambia de vía: solo 3 seguidas, y aun así por 2 minutos;
+    // después se vuelve a intentar la vía directa. Lo que va por detrás nunca abre la ventana de Google.
+    fallos: 0,
+    falloHasta: 0,
+    get fallo() { return Date.now() < this.falloHasta; },
     /** 'post' (servicio «Cualquier persona», si algún día se publica), 'script' (cuenta Alpina del equipo) o ''. */
     modo() {
       if (typeof CONF.URL_API === 'string' && /^https?:\/\//.test(CONF.URL_API)) return 'post';
-      if (!this.fallo && typeof CONF.URL_PUERTA === 'string' && /^https?:\/\//.test(CONF.URL_PUERTA)) return 'script';
+      if (Date.now() >= this.falloHasta && typeof CONF.URL_PUERTA === 'string' && /^https?:\/\//.test(CONF.URL_PUERTA)) return 'script';
       return '';
     },
     disponible() { return !!this.modo(); },
@@ -285,13 +289,15 @@
         }, 60000);
         window[cb] = r => {
           limpiar(); Puerta.anotar(fn, Date.now() - t0);
+          Api.fallos = 0;
           if (r && r.ok) ok(r.resultado); else falla(new Error((r && r.error) || 'Error en Google.'));
         };
         s.onerror = () => {
           limpiar(); Puerta.anotar(fn + ' (sin respuesta)', Date.now() - t0);
-          // Con señal y sin respuesta: la sesión de Google del equipo no está disponible. Se pasa a la ventana.
-          if (navigator.onLine) Api.fallo = true;
-          falla(new Error('PUERTA: No fue posible hablar con Google por la vía directa (¿cuenta Alpina abierta en Chrome?). Toque de nuevo y se usará la ventana de Google.'));
+          // Casi siempre es señal débil: se reintenta solo. Tres fallas seguidas con señal → 2 minutos por la ventana
+          // (solo para lo que el usuario toca a propósito, como Sincronizar).
+          if (navigator.onLine && ++Api.fallos >= 3) { Api.falloHasta = Date.now() + 120000; Api.fallos = 0; }
+          falla(error_('SINENLACE', 'Sin respuesta de Google (señal débil). Lo guardado en el equipo se envía solo cuando vuelva.'));
         };
         s.src = CONF.URL_PUERTA + (CONF.URL_PUERTA.indexOf('?') === -1 ? '?' : '&') + 'api=1&cb=' + cb + '&q=' + q;
         document.head.appendChild(s);
@@ -334,6 +340,10 @@
     if (!navigator.onLine) return Promise.reject(error_('SINRED', 'Necesita conexión a internet para esta acción.'));
     // Contraseñas y respuestas de seguridad nunca viajan en una dirección web: van por la ventana de Google
     // (opciones.sensible). Todo lo demás va por la vía directa, sin ventanas.
+    // Lo que va por detrás nunca abre la ventana de Google: si la vía directa no está disponible, espera.
+    if (opciones.fondo && !Api.disponible() && !Puerta.conectado()) {
+      return Promise.reject(error_('SINENLACE', 'Sin respuesta de Google por ahora. Se reintenta solo.'));
+    }
     if (Api.disponible() && !(opciones.sensible && Api.modo() === 'script')) {
       // Conexión directa: sin ventanas. Solo bloquea la pantalla lo que de verdad necesita esperar (p. ej. ingresar).
       const bloquea = !opciones.fondo;
@@ -686,6 +696,7 @@
       return;
     }
     if (err.tipo === 'CLAVE') return window.CIGAA.acceso.mostrarCambioObligatorio();
+    if (err.tipo === 'SINENLACE') return toast(err.message);         // no interrumpe: se reintenta solo
     mensaje(err.tipo === 'SINRED' ? 'Sin conexión' : err.tipo === 'PERMISO' ? 'Sin permiso' : 'No se pudo completar', err.message, 'error');
   }
 

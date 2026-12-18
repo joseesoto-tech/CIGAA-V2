@@ -182,3 +182,6 @@ label { display: block; margin: 0 0 6px; font-size: 12px; font-weight: 700; colo
 .tiempos table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
 .tiempos td { padding: 5px 4px; border-bottom: 1px solid var(--borde); }
 .tiempos td:last-child { text-align: right; font-weight: 700; }
+
+/* Con guantes y en movimiento: arrastrar hacia abajo no recarga la página (2.2.2). */
+html, body { overscroll-behavior-y: contain; }

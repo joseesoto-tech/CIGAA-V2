@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CIGAA · Prueba de conexión directa</title>
+<style>
+  body { font-family: Arial, system-ui, sans-serif; background: #F3F6F9; color: #17212B; margin: 0; padding: 20px; font-size: 15px; }
+  .caja { max-width: 520px; margin: 0 auto; background: #fff; border: 1px solid #D0DCE8; border-radius: 12px; padding: 20px; }
+  h1 { font-size: 18px; margin: 0 0 6px; color: #005A96; }
+  p { color: #475467; margin: 0 0 14px; }
+  button { width: 100%; height: 48px; border: 0; border-radius: 10px; background: #0072BC; color: #fff; font-size: 16px; font-weight: 700; }
+  ol { padding-left: 20px; margin: 16px 0 0; }
+  li { margin: 8px 0; }
+  .ok { color: #16834A; font-weight: 700; }
+  .mal { color: #C0392B; font-weight: 700; }
+  .final { margin-top: 16px; padding: 12px; border-radius: 10px; background: #F3F6F9; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="caja">
+  <h1>Prueba de conexión directa</h1>
+  <p>Comprueba si este equipo habla con Google sin abrir ventanas ni pestañas, usando la cuenta Alpina abierta en Chrome. No lee ni cambia datos de CIGAA.</p>
+  <button id="probar" type="button">Probar</button>
+  <ol id="lista"></ol>
+  <div class="final" id="final" hidden></div>
+</div>
+<script src="comun/config.js"></script>
+<script>
+  // Llama a Google cargando un <script> (el navegador envía la sesión de Google del equipo).
+  function llamar(fn, args) {
+    return new Promise((ok, falla) => {
+      const cb = 'cigaaR_' + Math.random().toString(36).slice(2, 12);
+      const s = document.createElement('script');
+      const limite = setTimeout(() => { limpiar(); falla(new Error('Sin respuesta en 30 s')); }, 30000);
+      function limpiar() { clearTimeout(limite); delete window[cb]; s.remove(); }
+      window[cb] = r => { limpiar(); r.ok ? ok(r.resultado) : falla(new Error(r.error)); };
+      s.onerror = () => { limpiar(); falla(new Error('Google no respondió como servicio (¿cuenta Alpina abierta en Chrome?)')); };
+      s.src = window.CIGAA_CONFIG.URL_PUERTA + '?api=1&cb=' + cb + '&q=' + encodeURIComponent(JSON.stringify({ fn: fn, args: args || [] }));
+      document.head.appendChild(s);
+    });
+  }
+  document.getElementById('probar').addEventListener('click', async () => {
+    const lista = document.getElementById('lista'), fin = document.getElementById('final');
+    lista.innerHTML = ''; fin.hidden = true;
+    let buenas = 0, cuenta = false;
+    for (let i = 1; i <= 3; i++) {
+      const li = document.createElement('li'); li.textContent = 'Consulta ' + i + '…'; lista.appendChild(li);
+      const t0 = performance.now();
+      try {
+        const r = await llamar('comunEstadoConexion');
+        const s = ((performance.now() - t0) / 1000).toFixed(1);
+        cuenta = r.cuentaAlpina;
+        li.innerHTML = '<span class="ok">✓</span> Consulta ' + i + ': ' + s + ' s · Google ' + r.version + ' · ' + r.hora + (r.cuentaAlpina ? ' · cuenta Alpina reconocida' : ' · <span class="mal">cuenta Alpina NO reconocida</span>');
+        buenas++;
+      } catch (e) {
+        li.innerHTML = '<span class="mal">✗</span> Consulta ' + i + ': ' + e.message;
+      }
+    }
+    fin.hidden = false;
+    fin.innerHTML = buenas === 3 && cuenta
+      ? '<span class="ok">FUNCIONA: este equipo puede trabajar sin ventanas ni pestañas.</span>'
+      : '<span class="mal">NO FUNCIONA en este equipo.</span> Envíe esta captura.';
+  });
+</script>
+</body>
+</html>

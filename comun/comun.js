@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
-  const VERSION_APP = '2.1.7';
+  const VERSION_APP = '2.1.8';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
@@ -174,7 +174,9 @@
 
     /** ¿El enlace se mantiene abierto entre acciones? Sí en PC y en modo directo; en celular se cierra (vuelve a CIGAA). */
     mantener() {
-      return this.modo === 'directo' || window.matchMedia('(min-width: 901px)').matches;
+      if (this.modo === 'directo') return true;
+      if (Api.disponible()) return false;            // con vía directa la ventana solo se usa para la contraseña
+      return window.matchMedia('(min-width: 901px)').matches;
     },
 
     /** Comprueba en ~2 s que la ventana de Google sigue respondiendo (el celular puede suspender pestañas). */
@@ -255,8 +257,49 @@
   // Si config.js no tiene URL_API, se usa la Puerta como antes.
   // ============================================================
   const Api = {
-    disponible() { return typeof CONF.URL_API === 'string' && /^https?:\/\//.test(CONF.URL_API); },
-    llamar(fn, ...args) {
+    fallo: false,          // la vía directa falló en este equipo: se usa la ventana de Google
+    /** 'post' (servicio «Cualquier persona», si algún día se publica), 'script' (cuenta Alpina del equipo) o ''. */
+    modo() {
+      if (typeof CONF.URL_API === 'string' && /^https?:\/\//.test(CONF.URL_API)) return 'post';
+      if (!this.fallo && typeof CONF.URL_PUERTA === 'string' && /^https?:\/\//.test(CONF.URL_PUERTA)) return 'script';
+      return '';
+    },
+    disponible() { return !!this.modo(); },
+    llamar(fn, ...args) { return this.modo() === 'post' ? this.porPost(fn, args) : this.porScript(fn, args); },
+
+    /**
+     * Vía directa con la cuenta Alpina del equipo (probada por José el 18-dic en PC y celular: ~1,2 s).
+     * Carga …/exec?api=1&cb=…&q=… como <script>; Google responde cb({ok, resultado|error}).
+     */
+    porScript(fn, args) {
+      const t0 = Date.now();
+      const q = encodeURIComponent(JSON.stringify({ fn: fn, args: args }));
+      if (q.length > 7000) return Promise.reject(new Error('PUERTA: La solicitud es demasiado grande para enviarla de una vez.'));
+      return new Promise((ok, falla) => {
+        const cb = 'cigaaR_' + crypto.randomUUID().replace(/-/g, '').slice(0, 24);
+        const s = document.createElement('script');
+        const limpiar = () => { clearTimeout(limite); try { delete window[cb]; } catch (e) { window[cb] = undefined; } s.remove(); };
+        const limite = setTimeout(() => {
+          limpiar(); Puerta.anotar(fn + ' (sin respuesta)', Date.now() - t0);
+          falla(new Error('PUERTA: Google tardó demasiado en responder. Intente de nuevo.'));
+        }, 60000);
+        window[cb] = r => {
+          limpiar(); Puerta.anotar(fn, Date.now() - t0);
+          if (r && r.ok) ok(r.resultado); else falla(new Error((r && r.error) || 'Error en Google.'));
+        };
+        s.onerror = () => {
+          limpiar(); Puerta.anotar(fn + ' (sin respuesta)', Date.now() - t0);
+          // Con señal y sin respuesta: la sesión de Google del equipo no está disponible. Se pasa a la ventana.
+          if (navigator.onLine) Api.fallo = true;
+          falla(new Error('PUERTA: No fue posible hablar con Google por la vía directa (¿cuenta Alpina abierta en Chrome?). Toque de nuevo y se usará la ventana de Google.'));
+        };
+        s.src = CONF.URL_PUERTA + (CONF.URL_PUERTA.indexOf('?') === -1 ? '?' : '&') + 'api=1&cb=' + cb + '&q=' + q;
+        document.head.appendChild(s);
+      });
+    },
+
+    /** Servicio publicado con acceso «Cualquier persona» (hoy no permitido por TI; queda listo). */
+    porPost(fn, args) {
       const t0 = Date.now();
       const ctrl = new AbortController();
       const limite = setTimeout(() => ctrl.abort(), 90000);
@@ -267,7 +310,7 @@
         .then(r => { if (!r.ok) throw new Error('PUERTA: Google respondió con error ' + r.status + '. Intente de nuevo.'); return r.text(); })
         .then(t => {
           let m;
-          try { m = JSON.parse(t); } catch (e) { throw new Error('PUERTA: Respuesta inesperada de Google. Revise que el servicio directo esté publicado con acceso «Cualquier persona».'); }
+          try { m = JSON.parse(t); } catch (e) { throw new Error('PUERTA: Respuesta inesperada de Google.'); }
           Puerta.anotar(fn, Date.now() - t0);
           if (m.ok) return m.resultado;
           throw new Error(m.error || 'Error en Google.');
@@ -289,7 +332,9 @@
   function conGoogle(trabajo, opciones) {
     opciones = opciones || {};
     if (!navigator.onLine) return Promise.reject(error_('SINRED', 'Necesita conexión a internet para esta acción.'));
-    if (Api.disponible()) {
+    // Contraseñas y respuestas de seguridad nunca viajan en una dirección web: van por la ventana de Google
+    // (opciones.sensible). Todo lo demás va por la vía directa, sin ventanas.
+    if (Api.disponible() && !(opciones.sensible && Api.modo() === 'script')) {
       // Conexión directa: sin ventanas. Solo bloquea la pantalla lo que de verdad necesita esperar (p. ej. ingresar).
       const bloquea = !opciones.fondo;
       if (bloquea) mostrarConectando(true, opciones.texto); else trabajando(+1, opciones.texto);
@@ -578,7 +623,20 @@
   async function enviarPendientes_(llamar) {
     const items = await Pendientes.lista().catch(() => []);
     const lote = items.map(p => ({ id: p.id, tipo: p.tipo, datos: p.datos, creado: p.creado }));
-    const r = await llamar('comunSincronizar', Sesion.actual.token, lote);
+    // Por la vía directa cada envío va en una dirección web: se parte en tandas pequeñas.
+    const tandas = [];
+    let actual = [];
+    for (const x of lote) {
+      if (actual.length && encodeURIComponent(JSON.stringify(actual.concat([x]))).length > 5500) { tandas.push(actual); actual = []; }
+      actual.push(x);
+    }
+    if (actual.length || !tandas.length) tandas.push(actual);
+    const r = { resultados: [], contexto: null };
+    for (const t of tandas) {
+      const parcial = await llamar('comunSincronizar', Sesion.actual.token, t);
+      r.resultados = r.resultados.concat(parcial.resultados || []);
+      r.contexto = parcial.contexto;
+    }
     let revisar = 0, errores = 0;
     const avisos = [];
     for (const res of r.resultados || []) {
@@ -746,7 +804,7 @@
         $('msjPref').parentNode.appendChild(caja);
       }
       const filas = Puerta.tiempos.map(t => '<tr><td>' + esc(t.hora) + '</td><td>' + esc(t.que) + '</td><td>' + (t.ms / 1000).toFixed(1) + ' s</td></tr>').join('');
-      caja.innerHTML = '<h3>Tiempos de Google en este equipo</h3><p class="sub">Conexión: ' + (Api.disponible() ? 'directa (sin ventanas)' : 'por ventana de Google · enlace ' + (Puerta.conectado() ? 'abierto' : 'cerrado')) + '</p>' +
+      caja.innerHTML = '<h3>Tiempos de Google en este equipo</h3><p class="sub">Conexión: ' + (Api.disponible() ? 'directa (sin ventanas' + (Api.modo() === 'script' ? ', con la cuenta Alpina del equipo' : '') + ')' : 'por ventana de Google · enlace ' + (Puerta.conectado() ? 'abierto' : 'cerrado')) + '</p>' +
         (filas ? '<table>' + filas + '</table>' : '<p class="sub">Aún no hay consultas en esta sesión.</p>');
     }
   };

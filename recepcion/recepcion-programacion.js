@@ -13,7 +13,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.1.10';
+  C.versiones.Recepción = '2.2.0';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -291,6 +291,8 @@
       '<h3>¿' + (abierto ? 'Continuar' : 'Iniciar') + ' el recibo del remolque ' + esc(r.remolque) + '?</h3>' +
       '<p><b>' + r.remisiones.length + (r.remisiones.length === 1 ? ' remisión' : ' remisiones') + ' · ' + r.documentos.length + (r.documentos.length === 1 ? ' documento' : ' documentos') + '</b> en este remolque.<br>' +
       (abierto ? quien + 'El recibo ya está abierto: se continúa el mismo.' : 'El pedido pasará a «En recibo».') + '</p>' +
+      (!abierto && (datos.lideres || []).length ? '<label class="rec-lider">Líder de turno<select data-r="lider"><option value="">Elija su líder de turno</option>' +
+        datos.lideres.map(l => '<option value="' + esc(l.dni) + '"' + (l.dni === C.Preferencias.leer('lider_turno', '') ? ' selected' : '') + '>' + esc(l.nombre) + '</option>').join('') + '</select></label>' : '') +
       '<button type="button" class="btn" data-r="si">' + (abierto ? 'Continuar recibo' : 'Iniciar recibo') + '</button>' +
       (puedeAnular ? '<button type="button" class="btn sec rec-anular" data-r="anular">Anular inicio</button>' : '') +
       '<button type="button" class="btn sec" data-r="no">Cancelar</button></div>';
@@ -298,7 +300,14 @@
     const cerrar = () => capa.remove();
     capa.addEventListener('click', e => { if (e.target === capa) cerrar(); });
     capa.querySelector('[data-r="no"]').addEventListener('click', cerrar);
-    capa.querySelector('[data-r="si"]').addEventListener('click', () => { cerrar(); iniciar(r); });
+    capa.querySelector('[data-r="si"]').addEventListener('click', () => {
+      const sel = capa.querySelector('[data-r="lider"]');
+      if (sel && !sel.value) { sel.focus(); return C.toast('Indique quién es su líder de turno.'); }
+      const lider = sel ? (datos.lideres || []).find(l => l.dni === sel.value) : null;
+      if (lider) C.Preferencias.guardar('lider_turno', lider.dni);
+      cerrar();
+      iniciar(r, lider);
+    });
     if (puedeAnular) capa.querySelector('[data-r="anular"]').addEventListener('click', () => { cerrar(); pedirMotivo(r); });
   }
 
@@ -368,8 +377,9 @@
    * - Celular sin enlace: no se abre nada (no se pierde la pantalla); se confirma en el siguiente viaje
    *   a Google (Actualizar, volver a Programación o Sincronizar).
    */
-  function iniciar(r) {
-    const local = guardarLocal(r, paqueteLocal(r));
+  function iniciar(r, lider) {
+    const local = guardarLocal(r, paqueteLocal(r), lider);
+    local.then(() => C.mostrarVista('recibo')).catch(() => {});   // directo a la pantalla de conteo
     r.estado = 'RECIBO';
     r.porConfirmar = true;
     pintar(el('hora').textContent);
@@ -407,6 +417,14 @@
     }
   }
 
+  // La pantalla de conteo (recepcion-recibo.js) completa su paquete con esto si empezó sin datos.
+  C.Recepcion = {
+    completar: async () => {
+      if (navigator.onLine && C.enlaceAbierto()) await C.conGoogle(llamar => traerConPendientes(llamar), { fondo: true, texto: 'Preparando los datos del remolque' }).catch(() => {});
+      await completarPaquetes();
+    }
+  };
+
   // Respuesta de Google a una anulación: si la rechazó (p. ej. ya hay conteos), el aviso lo muestra la sincronización.
   C.trasSincronizar[TIPO_ANULAR] = async (res, item) => {
     if (res.estado === 'CONFIRMADO' && datos && datos.miRecibo && (item.datos.documentos || []).some(d => datos.miRecibo.documentos.indexOf(d) !== -1)) delete datos.miRecibo;
@@ -426,12 +444,13 @@
       version: C.versiones.Recepción, descargado: Date.now(), dni: s.dni, cedi: s.contexto.cedi,
       recepcion: datosRecepcion(r), sinPaquete: false,
       esperados: esperados,   // solo para la validación interna: nunca se muestran
+      puedeAnularOtros: !!datos.puedeAnularOtros,
       maestro: base.maestro, embalajes: base.embalajes, reglasCodigo: base.reglasCodigo, config: base.config
     };
   }
 
   /** Guarda el recibo en el equipo y deja el registro para Google (uno solo por remolque mientras no se confirme). */
-  async function guardarLocal(r, paquete) {
+  async function guardarLocal(r, paquete, lider) {
     const s = C.Sesion.actual;
     // Sin datos por adelantado (p. ej. justo después de instalar): el recibo igual empieza; el paquete
     // se completa solo cuando llegue la siguiente programación.
@@ -455,7 +474,9 @@
     if (!pend) {
       rec.confirmado = false;
       await C.Almacen.guardar('recibos', rec);
-      await C.Pendientes.agregar(TIPO_INICIO, { clave: r.clave, documentos: r.documentos, remolque: r.remolque, idLocal: rec.id, inicio: new Date().toISOString() });
+      if (lider) rec.lider = lider;
+      await C.Almacen.guardar('recibos', rec);
+      await C.Pendientes.agregar(TIPO_INICIO, { clave: r.clave, documentos: r.documentos, remolque: r.remolque, idLocal: rec.id, inicio: new Date().toISOString(), lider: lider || rec.lider || null });
     }
     return rec;
   }

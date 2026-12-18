@@ -3,12 +3,12 @@
  * Primero intenta traer la versión más nueva desde internet; si no hay conexión,
  * usa la copia guardada en el dispositivo. Al publicar una versión nueva, cambie VERSION.
  */
-const VERSION = 'cigaa-2.1.10';
+const VERSION = 'cigaa-2.2.0';
 const ARCHIVOS = [
   './', 'index.html', 'manifest.webmanifest',
   'comun/config.js', 'comun/comun.css', 'comun/comun.js',
   'usuarios/usuarios.css', 'usuarios/usuarios-acceso.js',
-  'recepcion/recepcion.css', 'recepcion/recepcion-programacion.js',
+  'recepcion/recepcion.css', 'recepcion/recepcion-programacion.js', 'recepcion/recepcion-recibo.js',
   'iconos/icono-192.png', 'iconos/icono-512.png', 'iconos/logo-alpina.png'
 ];
 

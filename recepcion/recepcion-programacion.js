@@ -13,7 +13,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.1.8';
+  C.versiones.Recepción = '2.1.9';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -355,7 +355,13 @@
     }
     await C.Almacen.guardar('recibos', rec);
     await C.Almacen.guardar('estado', { clave: 'recibo_activo_' + s.dni, id: rec.id });
-    if (!pend && !rec.confirmado) await C.Pendientes.agregar(TIPO_INICIO, { clave: r.clave, idLocal: rec.id, inicio: new Date().toISOString() });
+    // Cada toque en Recibir/Continuar se confirma con Google (es idempotente: si el recibo ya está abierto lo
+    // continúa). Así, si alguien cambió la hoja a mano, Google vuelve a dejar el estado correcto.
+    if (!pend) {
+      rec.confirmado = false;
+      await C.Almacen.guardar('recibos', rec);
+      await C.Pendientes.agregar(TIPO_INICIO, { clave: r.clave, idLocal: rec.id, inicio: new Date().toISOString() });
+    }
     return rec;
   }
 

@@ -13,7 +13,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.1.9';
+  C.versiones.Recepción = '2.1.10';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -26,6 +26,7 @@
   const NOMBRE_ESTADO = { ESPERA: 'En espera', RECIBO: 'En recibo', RECIBIDO: 'Recibido' };
   const NOMBRE_GRUPO = { BODEGA: 'EN BODEGA', PARQUEADERO: 'PARQUEADERO', TRANSITO: 'TRÁNSITO' };
   const TIPO_INICIO = 'RECEPCION_INICIO';
+  const TIPO_ANULAR = 'RECEPCION_ANULAR';
 
   let datos = null;            // respuesta de recepcionProgramacion (+ recibos por confirmar de este equipo)
   let filtro = '';             // etiqueta activa
@@ -156,9 +157,12 @@
   /** Los recibos iniciados en este equipo que Google aún no confirma se ven «En recibo · por confirmar». */
   async function marcarPorConfirmar() {
     if (!datos) return;
-    const pend = (await C.Pendientes.lista().catch(() => [])).filter(p => p.tipo === TIPO_INICIO);
+    const pend = await C.Pendientes.lista().catch(() => []);
     datos.remolques.forEach(r => {
-      if (pend.some(p => p.datos.clave === r.clave)) { r.porConfirmar = true; if (r.estado === 'ESPERA') r.estado = 'RECIBO'; }
+      const mios = pend.filter(p => p.datos && p.datos.clave === r.clave);
+      const ultimo = mios[mios.length - 1];
+      if (ultimo && ultimo.tipo === TIPO_INICIO) { r.porConfirmar = true; if (r.estado === 'ESPERA') r.estado = 'RECIBO'; }
+      else if (ultimo && ultimo.tipo === TIPO_ANULAR) { r.porConfirmar = true; if (r.estado === 'RECIBO') r.estado = 'ESPERA'; delete r.recibo; }
       else delete r.porConfirmar;
     });
   }
@@ -254,21 +258,107 @@
   }
 
   // ---------- Iniciar o continuar el recibo ----------
-  function confirmar(r) {
+  /** El recibo abierto de esta persona en otro remolque (solo puede tener uno), o null. */
+  async function otroReciboMio(r) {
+    const s = C.Sesion.actual;
+    const cruza = (a, b) => (a || []).some(x => (b || []).indexOf(x) !== -1);
+    const pend = await C.Pendientes.lista().catch(() => []);
+    // Inicios hechos en este equipo que Google aún no conoce.
+    const local = pend.filter(p => p.tipo === TIPO_INICIO && p.datos.clave !== r.clave &&
+      !pend.some(q => q.tipo === TIPO_ANULAR && q.datos.clave === p.datos.clave && q.creado > p.creado));
+    if (local.length) return { remolque: local[0].datos.remolque || local[0].datos.clave.split('|')[0] };
+    // Lo que dice Google (salvo que se haya anulado en este equipo y aún no llegue).
+    const m = datos && datos.miRecibo;
+    if (m && !cruza(m.documentos, r.documentos)) {
+      const anulado = pend.some(q => q.tipo === TIPO_ANULAR && cruza(q.datos.documentos, m.documentos));
+      if (!anulado) return { remolque: m.remolque };
+    }
+    return null;
+  }
+
+  async function confirmar(r) {
     if (!r) return;
+    const s = C.Sesion.actual;
+    const otro = await otroReciboMio(r);
+    if (otro) return C.mensaje('Tiene un recibo pendiente', 'Tiene pendiente por concluir el recibo del remolque ' + otro.remolque + '. Termínelo o anúlelo antes de iniciar otro.', 'error');
+    const abierto = r.estado === 'RECIBO';
+    const esMio = abierto && (r.porConfirmar || (r.recibo && r.recibo.auxiliar === String(s.dni)));
+    const puedeAnular = abierto && (esMio || datos.puedeAnularOtros);
+    const quien = abierto && r.recibo && r.recibo.auxiliar !== String(s.dni) ? 'Lo inició ' + esc(r.recibo.nombre) + '. ' : '';
     const capa = document.createElement('div');
     capa.className = 'rec-capa';
     capa.innerHTML = '<div class="rec-hoja" role="dialog" aria-modal="true">' +
-      '<h3>¿' + (r.estado === 'RECIBO' ? 'Continuar' : 'Iniciar') + ' el recibo del remolque ' + esc(r.remolque) + '?</h3>' +
+      '<h3>¿' + (abierto ? 'Continuar' : 'Iniciar') + ' el recibo del remolque ' + esc(r.remolque) + '?</h3>' +
       '<p><b>' + r.remisiones.length + (r.remisiones.length === 1 ? ' remisión' : ' remisiones') + ' · ' + r.documentos.length + (r.documentos.length === 1 ? ' documento' : ' documentos') + '</b> en este remolque.<br>' +
-      (r.estado === 'RECIBO' ? 'El recibo ya está abierto: se continúa el mismo.' : 'El pedido pasará a «En recibo».') + '</p>' +
-      '<button type="button" class="btn" data-r="si">' + (r.estado === 'RECIBO' ? 'Continuar recibo' : 'Iniciar recibo') + '</button>' +
+      (abierto ? quien + 'El recibo ya está abierto: se continúa el mismo.' : 'El pedido pasará a «En recibo».') + '</p>' +
+      '<button type="button" class="btn" data-r="si">' + (abierto ? 'Continuar recibo' : 'Iniciar recibo') + '</button>' +
+      (puedeAnular ? '<button type="button" class="btn sec rec-anular" data-r="anular">Anular inicio</button>' : '') +
       '<button type="button" class="btn sec" data-r="no">Cancelar</button></div>';
     document.body.appendChild(capa);
     const cerrar = () => capa.remove();
     capa.addEventListener('click', e => { if (e.target === capa) cerrar(); });
     capa.querySelector('[data-r="no"]').addEventListener('click', cerrar);
     capa.querySelector('[data-r="si"]').addEventListener('click', () => { cerrar(); iniciar(r); });
+    if (puedeAnular) capa.querySelector('[data-r="anular"]').addEventListener('click', () => { cerrar(); pedirMotivo(r); });
+  }
+
+  // ---------- Anular el inicio (sin conteos) ----------
+  function pedirMotivo(r) {
+    const capa = document.createElement('div');
+    capa.className = 'rec-capa';
+    capa.innerHTML = '<div class="rec-hoja" role="dialog" aria-modal="true">' +
+      '<h3>Anular el inicio del recibo · remolque ' + esc(r.remolque) + '</h3>' +
+      '<p>El pedido vuelve a «En espera» como estaba. En el historial queda anulado, con su nombre y el motivo.</p>' +
+      '<textarea data-r="motivo" rows="3" maxlength="300" placeholder="Motivo (obligatorio)" style="width:100%;padding:10px;border:1px solid var(--borde);border-radius:8px;font:inherit"></textarea>' +
+      '<button type="button" class="btn rec-peligro" data-r="si">Anular inicio</button>' +
+      '<button type="button" class="btn sec" data-r="no">Volver</button></div>';
+    document.body.appendChild(capa);
+    const cerrar = () => capa.remove();
+    const motivo = capa.querySelector('[data-r="motivo"]');
+    motivo.focus();
+    capa.querySelector('[data-r="no"]').addEventListener('click', cerrar);
+    capa.querySelector('[data-r="si"]').addEventListener('click', () => {
+      if (motivo.value.trim().length < 3) { motivo.focus(); return C.toast('Escriba el motivo de la anulación.'); }
+      cerrar();
+      anular(r, motivo.value.trim());
+    });
+  }
+
+  /** Al instante en el equipo; Google lo confirma por detrás (validando permisos y que no haya conteos). */
+  function anular(r, motivo) {
+    const s = C.Sesion.actual;
+    const local = (async () => {
+      const pend = await C.Pendientes.lista();
+      const inicio = pend.find(p => p.tipo === TIPO_INICIO && p.datos.clave === r.clave);
+      const recibos = (await C.Almacen.porDni('recibos', s.dni)) || [];
+      for (const rec of recibos.filter(x => x.recepcion && x.recepcion.clave === r.clave && !x.anulado)) {
+        rec.anulado = 'Anulado en el equipo: ' + motivo;
+        await C.Almacen.guardar('recibos', rec);
+        const activo = await C.Almacen.leer('estado', 'recibo_activo_' + s.dni);
+        if (activo && activo.id === rec.id) await C.Almacen.borrar('estado', 'recibo_activo_' + s.dni);
+      }
+      if (inicio && !(r.recibo && r.recibo.id)) {
+        await C.Almacen.borrar('pendientes', inicio.id);           // Google nunca lo supo: basta con quitarlo
+        C.Interfaz && C.Interfaz.pintarPendientes && C.Interfaz.pintarPendientes();
+        return false;
+      }
+      if (inicio) await C.Almacen.borrar('pendientes', inicio.id);
+      await C.Pendientes.agregar(TIPO_ANULAR, { clave: r.clave, documentos: r.documentos, remolque: r.remolque, motivo: motivo });
+      return true;
+    })();
+    r.estado = 'ESPERA';
+    r.porConfirmar = true;
+    delete r.recibo;
+    if (datos.miRecibo && r.documentos.some(d => datos.miRecibo.documentos.indexOf(d) !== -1)) delete datos.miRecibo;
+    pintar(el('hora').textContent);
+    C.toast('Inicio del recibo de ' + (r.remolque || 'remolque') + ' anulado.');
+    const enviarYa = navigator.onLine && (C.enlaceAbierto() || C.Puerta.mantener());
+    local.then(async hayQueEnviar => {
+      if (!hayQueEnviar) { delete r.porConfirmar; return pintar(el('hora').textContent); }
+      if (!enviarYa) return;
+      return C.conGoogle(llamar => traerConPendientes(llamar), { fondo: true, texto: 'Confirmando la anulación con Google' })
+        .then(res => { if (res.t && res.t.avisos.length) C.mensaje('Revise', res.t.avisos.join('\n'), 'error'); });
+    }).catch(err => C.manejarError(err));
   }
 
   /**
@@ -317,6 +407,11 @@
     }
   }
 
+  // Respuesta de Google a una anulación: si la rechazó (p. ej. ya hay conteos), el aviso lo muestra la sincronización.
+  C.trasSincronizar[TIPO_ANULAR] = async (res, item) => {
+    if (res.estado === 'CONFIRMADO' && datos && datos.miRecibo && (item.datos.documentos || []).some(d => datos.miRecibo.documentos.indexOf(d) !== -1)) delete datos.miRecibo;
+  };
+
   /** Arma el paquete con lo descargado por adelantado; null si falta algo. */
   function paqueteLocal(r) {
     if (!base || !datos || !datos.esperados) return null;
@@ -360,7 +455,7 @@
     if (!pend) {
       rec.confirmado = false;
       await C.Almacen.guardar('recibos', rec);
-      await C.Pendientes.agregar(TIPO_INICIO, { clave: r.clave, idLocal: rec.id, inicio: new Date().toISOString() });
+      await C.Pendientes.agregar(TIPO_INICIO, { clave: r.clave, documentos: r.documentos, remolque: r.remolque, idLocal: rec.id, inicio: new Date().toISOString() });
     }
     return rec;
   }
@@ -369,7 +464,10 @@
   C.trasSincronizar[TIPO_INICIO] = async (res, item) => {
     const rec = await C.Almacen.leer('recibos', item.datos.idLocal);
     if (!rec) return;
+    if (res.avisos && res.avisos.length) C.mensaje('Aviso del recibo', res.avisos.join('\n'));
     if (res.estado === 'CONFIRMADO' || res.estado === 'DUPLICADO') {
+      // Desde ya este es «mi recibo abierto» (un auxiliar solo puede tener uno), aunque la lista no se haya refrescado.
+      if (datos && rec.dni === C.Sesion.actual.dni) datos.miRecibo = { id: res.idRecepcion, remolque: item.datos.remolque || '', documentos: item.datos.documentos || rec.recepcion.documentos || [] };
       rec.idServidor = res.idRecepcion || rec.idServidor;
       rec.confirmado = true;
       rec.iniciadoPor = res.continua ? res.iniciadoPor : '';

@@ -74,3 +74,5 @@
 .rec-est { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .rec-card .rec-est { align-items: flex-end; }
 .rec-conf { font-size: 11px; color: var(--texto2); }
+.rec-hoja .rec-anular { color: #C0392B; border-color: #E8B4AE; }
+.rec-hoja .btn.rec-peligro { background: #C0392B; }

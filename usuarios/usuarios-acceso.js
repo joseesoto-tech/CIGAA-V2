@@ -50,7 +50,7 @@
     C.mensajeEn('msjIngreso', '');
     const boton = $('btnIngresar');
     ocupado(boton, true, 'Ingresando…');
-    C.conGoogle(llamar => llamar('usuariosIniciarSesion', celular, clave), { texto: 'Verificando sus datos…' })
+    C.conGoogle(llamar => llamar('usuariosIniciarSesion', celular, clave), { texto: 'Verificando sus datos…', sensible: true })
       .then(async r => {
         if (!r || !r.ok) return C.mensajeEn('msjIngreso', (r && r.mensaje) || 'No fue posible ingresar.');
         $('ingClave').value = '';
@@ -134,7 +134,7 @@
     const respuestas = {};
     $('recPreguntas').querySelectorAll('[data-pregunta]').forEach(c => { respuestas[c.dataset.pregunta] = c.value; });
     ocupado(boton, true);
-    C.conGoogle(llamar => llamar('usuariosCompletarRecuperacion', rec.reto, respuestas, clave), { texto: 'Guardando su contraseña…' })
+    C.conGoogle(llamar => llamar('usuariosCompletarRecuperacion', rec.reto, respuestas, clave), { texto: 'Guardando su contraseña…', sensible: true })
       .then(r => {
         if (r && r.ok) {
           const celular = $('recCelular').value;
@@ -199,7 +199,7 @@
     if (problema) return C.mensajeEn('msjCambio', problema);
     const boton = $('btnCambiar');
     ocupado(boton, true);
-    C.conGoogle(llamar => llamar('usuariosCambiarClave', C.Sesion.actual.token, actual, nueva), { texto: 'Guardando su contraseña…' })
+    C.conGoogle(llamar => llamar('usuariosCambiarClave', C.Sesion.actual.token, actual, nueva), { texto: 'Guardando su contraseña…', sensible: true })
       .then(async r => {
         if (!r || !r.ok) return C.mensajeEn('msjCambio', (r && r.mensaje) || 'No fue posible guardar.');
         await C.Sesion.actualizarContexto(r.contexto);
@@ -235,7 +235,7 @@
     if (problema) return C.mensajeEn('msjClave', problema);
     const boton = $('btnGuardarClave');
     ocupado(boton, true);
-    C.conGoogle(llamar => llamar('usuariosCambiarClave', C.Sesion.actual.token, actual, nueva), { texto: 'Guardando su contraseña…' })
+    C.conGoogle(llamar => llamar('usuariosCambiarClave', C.Sesion.actual.token, actual, nueva), { texto: 'Guardando su contraseña…', sensible: true })
       .then(async r => {
         if (!r || !r.ok) return C.mensajeEn('msjClave', (r && r.mensaje) || 'No fue posible guardar.');
         await C.Sesion.actualizarContexto(r.contexto);

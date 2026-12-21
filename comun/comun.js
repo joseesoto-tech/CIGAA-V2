@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
-  const VERSION_APP = '2.3.0';
+  const VERSION_APP = '2.3.1';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
@@ -545,7 +545,8 @@
       $('pieIzq').textContent = 'CIGAA – Control Interno de Gestión de Almacenamiento Alpina · Versión ' + VERSION_APP + (mods ? ' · ' + mods : '');
       $('pieDer').innerHTML = '<i class="' + (en ? '' : 'off') + '"></i><span>' +
         (en ? '<span class="largo">Puede trabajar sin conexión hasta </span><span class="solo-corto">Sesión hasta </span>' : 'Sesión sin conexión hasta ') +
-        '<b>' + esc(hasta) + '</b><span class="sep2"> | </span><b>' + n + '</b> pendientes<span class="largo"> por sincronizar</span></span>';
+        '<b>' + esc(hasta) + '</b><span class="sep2"> | </span><b>' + n + '</b> pendientes<span class="largo"> por sincronizar</span>' +
+        '<span class="solo-corto"> | v' + esc(VERSION_APP) + '</span></span>';
     }
   };
 
@@ -602,6 +603,18 @@
       .catch(err => { if (err && (err.tipo === 'SESION' || err.tipo === 'CLAVE')) manejarError(err); });
   }
   window.addEventListener('online', () => setTimeout(autoSincronizar, 1500));
+  // 2.3.1: el celular pausa los relojes con la pantalla apagada o en otra aplicación. Al volver a CIGAA
+  // (o al volver la señal) se envía lo pendiente y la vista abierta se refresca de inmediato, por detrás.
+  let ultimoVolver = 0;
+  const volver = () => {
+    if (!Sesion.actual || document.hidden || Date.now() - ultimoVolver < 3000) return;
+    ultimoVolver = Date.now();
+    autoSincronizar();
+    window.dispatchEvent(new Event('cigaa:volver'));
+  };
+  document.addEventListener('visibilitychange', volver);
+  window.addEventListener('focus', volver);
+  window.addEventListener('online', () => setTimeout(volver, 1500));
   setInterval(autoSincronizar, 60000);
 
   // Indicador «Google…» (solicitudes por detrás) junto al chip de conexión.
@@ -804,7 +817,7 @@
   vistas.preferencias = {
     titulo: 'Preferencias',
     alMostrar() {
-      $('prefProgramacion').value = String(Preferencias.leer('prog_refresco_min', 1));
+      $('prefProgramacion').value = String(Preferencias.leer('prog_refresco_min', 0.5));
       $('msjPref').hidden = true;
       // Tiempos reales de Google en este equipo (para encontrar dónde se pierde tiempo).
       let caja = $('prefTiempos');

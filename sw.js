@@ -3,7 +3,7 @@
  * Primero intenta traer la versión más nueva desde internet; si no hay conexión,
  * usa la copia guardada en el dispositivo. Al publicar una versión nueva, cambie VERSION.
  */
-const VERSION = 'cigaa-2.2.3';
+const VERSION = 'cigaa-2.2.4';
 const ARCHIVOS = [
   './', 'index.html', 'manifest.webmanifest',
   'comun/config.js', 'comun/comun.css', 'comun/comun.js',

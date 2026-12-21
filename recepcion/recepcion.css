@@ -173,3 +173,32 @@
 .rc-btn-est small { font-weight: 600; font-size: 11px; color: var(--texto2); }
 .rc-btn-est.con { border-style: solid !important; border-color: var(--exito) !important; color: var(--exito) !important; }
 .rc-btn-est.con small { color: var(--exito); }
+
+/* ---------- 2.3 ---------- */
+.rc-scan .rc-abc { width: 52px; background: #fff; color: var(--azul-o); border: 1px solid var(--borde); font-weight: 800; font-size: 13px; }
+.rc-cuenta { margin-top: 6px; font-size: 12px; color: var(--texto2); font-weight: 700; }
+.rc-resultados { max-height: 46vh; overflow-y: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--borde); border-radius: 10px; padding: 4px; background: #F7F9FB; }
+.rc-resultados button { min-height: 44px; flex-shrink: 0; }
+.rc-mat.mal { background: var(--error-s, #FBEAE8); color: #7A1F16; }
+.rc-mat.mal .rc-acc button { color: var(--azul-o); }
+.rc-mat.mal .rc-acc button + button { color: var(--error, #C0392B); }
+.rc-in { display: inline !important; font-size: inherit !important; }
+.rc-acum { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: #F4F7FA; font-size: 12px; color: var(--texto2); line-height: 1.6; }
+.rc-acum b { color: var(--texto); }
+.rc-ok-btn { border: 0; background: none; padding: 0; display: block; cursor: pointer; }
+.rc-ok-btn small { display: block; font-size: 11px; margin-bottom: 3px; }
+.rc-ok-btn span { display: flex; align-items: center; justify-content: center; height: 52px; border-radius: 10px; background: var(--exito); color: #fff; font-size: 30px; font-weight: 800; box-shadow: 0 2px 6px rgba(22,131,74,.35); }
+.rc-ok-btn:active span { transform: scale(.96); }
+.rc-interruptor { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 13px; font-weight: 700; color: var(--texto); cursor: pointer; }
+.rc-interruptor input { position: absolute; opacity: 0; width: 0; height: 0; }
+.rc-interruptor span { position: relative; width: 44px; height: 26px; border-radius: 99px; background: #C9D3DD; flex-shrink: 0; transition: background .15s; }
+.rc-interruptor span::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .15s; }
+.rc-interruptor input:checked + span { background: var(--azul); }
+.rc-interruptor input:checked + span::after { left: 21px; }
+.rc-corrigiendo { margin-bottom: 10px; padding: 8px 12px; border-radius: 8px; background: #FDF3DC; color: #77520b; font-size: 13px; font-weight: 700; }
+.rc-deshacer { position: fixed; left: 12px; right: 12px; bottom: 44px; z-index: 70; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 14px; border-radius: 12px; background: #17212B; color: #fff; font-size: 14px; box-shadow: 0 8px 24px rgba(0,0,0,.25); overflow: hidden; }
+.rc-deshacer button { border: 0; background: none; color: #7CC4FF; font-weight: 800; font-size: 15px; padding: 6px 4px; cursor: pointer; }
+.rc-deshacer i { position: absolute; left: 0; bottom: 0; height: 3px; background: #7CC4FF; animation: rc-tiempo 5s linear forwards; }
+@keyframes rc-tiempo { from { width: 100%; } to { width: 0; } }
+.rc-txt { width: 100%; border: 1px solid var(--borde); border-radius: 10px; padding: 10px; font-size: 15px; font-family: inherit; margin-bottom: 10px; }

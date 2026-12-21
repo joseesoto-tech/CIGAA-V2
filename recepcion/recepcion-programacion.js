@@ -13,7 +13,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.2.0';
+  C.versiones.Recepción = '2.3.0';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -110,8 +110,9 @@
     C.conGoogle(llamar => traerConPendientes(llamar), { fondo: true, texto: 'Actualizando la programación' })
       .then(r => { if (r.t && r.t.avisos.length) C.mensaje('Revise', r.t.avisos.join('\n'), 'error'); })
       .catch(err => {
-        if (!datos) mostrarVacio('No se pudo consultar la programación.');
-        C.manejarError(err);
+        if (!datos) mostrarVacio('No se pudo consultar la programación. Se reintenta solo; también puede tocar Actualizar.');
+        if (err && (err.tipo === 'SESION' || err.tipo === 'CLAVE' || err.tipo === 'PERMISO')) C.manejarError(err);
+        else if (visible()) C.toast('Sin respuesta de Google: se muestra lo guardado y se reintenta solo.');
       })
       .finally(() => { actualizando = false; });
   }
@@ -445,7 +446,7 @@
       recepcion: datosRecepcion(r), sinPaquete: false,
       esperados: esperados,   // solo para la validación interna: nunca se muestran
       puedeAnularOtros: !!datos.puedeAnularOtros,
-      maestro: base.maestro, embalajes: base.embalajes, reglasCodigo: base.reglasCodigo, config: base.config
+      maestro: base.maestro, embalajes: base.embalajes, reglasCodigo: base.reglasCodigo, codigos: base.codigos || [], config: base.config
     };
   }
 

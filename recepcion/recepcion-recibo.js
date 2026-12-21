@@ -1,5 +1,10 @@
 /*
- * CIGAA · recepcion/recepcion-recibo.js · Capítulo 2.2a: Recibo en ciego (conteo)
+ * CIGAA · recepcion/recepcion-recibo.js · Capítulo 2.3: Recibo en ciego (conteo)
+ * 2.3 (José, 21-dic): sin Ubicación (todo queda en RECIBO; las alertas de fecha siguen) · el ✓ junto a la
+ *   cantidad confirma, con «Deshacer» 5 s · la × borra todo (confirma si hay datos) · teclado numérico con
+ *   botón ABC · búsqueda por nombre y código, hasta 50 resultados · lector: EAN Alpina (770 2001) a la primera,
+ *   otros códigos con doble lectura; código ajeno → no se acepta: asociar a un material (por validar) o
+ *   «Producto sin identificar» · acumulado de embalajes recibidos.
  * --------------------------------------------------------------------------------
  * Pantalla del auxiliar en el celular. Decisiones de José (18-dic, documento «CIGAA 2.2 – Recibo en ciego»):
  *   1. Material: escanear (un toque abre la cámara), digitar 3 a 5 dígitos o buscar por nombre.
@@ -18,7 +23,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.2.4';
+  C.versiones.Recibo = '2.3.0';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -34,7 +39,7 @@
   function nuevoFormulario() {
     return { material: '', descripcion: '', codigoLeido: '', encontrado: true, esperado: false, almac: '',
       dia: '', mes: '', anio: anioSugerido(), noAplica: false, embalaje: '', unidadesEmb: '', embalajes: '', sueltas: '',
-      sueltasOtroEmb: true, ubicacion: 'RECIBO', reemplaza: null, conteo: 1 };
+      sueltasOtroEmb: true, reemplaza: null, conteo: 1, codigoAsociado: false, sinIdentificar: false, ajeno: '', ajenoDigitado: false };
   }
 
   const HTML = `
@@ -43,12 +48,15 @@
     <div class="rc-der"><b data-r="avance">0%</b><small>avance</small></div>
   </div>
   <div class="rc-cuerpo" data-r="cuerpo">
+    <div class="rc-corrigiendo" data-r="corrigiendo" hidden>Corrigiendo un conteo · el ✓ guarda la corrección, la × la cancela</div>
     <label class="rc-et"><span class="rc-paso">1</span> Material</label>
     <div class="rc-scan">
-      <input data-r="material" inputmode="search" autocomplete="off" placeholder="Escanee, código o nombre">
-      <button type="button" class="rc-borrar" data-r="borrarMat" aria-label="Borrar el material">×</button>
+      <input data-r="material" inputmode="numeric" autocomplete="off" placeholder="Escanee o digite">
+      <button type="button" class="rc-abc" data-r="abc" aria-label="Cambiar a letras">ABC</button>
+      <button type="button" class="rc-borrar" data-r="borrarMat" aria-label="Borrar todo">×</button>
       <button type="button" data-r="camara" aria-label="Escanear con la cámara"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10 8v8M14 8v8M17 8v8"/></svg></button>
     </div>
+    <div data-r="cuenta" class="rc-cuenta" hidden></div>
     <div data-r="resultados" class="rc-resultados" hidden></div>
     <div data-r="matcard" class="rc-mat" hidden></div>
 
@@ -63,24 +71,18 @@
     </div>
 
     <div class="rc-sec"><label class="rc-et"><span class="rc-paso">3</span> Tipo de embalaje</label>
-      <div class="rc-opc" data-r="embalajes"></div></div>
+      <div class="rc-opc" data-r="embalajes"></div>
+      <div class="rc-acum" data-r="acumulado"></div></div>
 
-    <div class="rc-sec"><label class="rc-et"><span class="rc-paso">4</span> Cantidad</label>
+    <div class="rc-sec"><label class="rc-et"><span class="rc-paso">4</span> Cantidad y confirmar</label>
       <div class="rc-cant">
         <div><small>Und. x embalaje</small><input data-r="uEmb" inputmode="numeric" maxlength="6"></div><i>×</i>
         <div><small>Embalajes</small><input data-r="nEmb" inputmode="numeric" maxlength="6"></div><i>+</i>
         <div><small>Und. sueltas</small><input data-r="sueltas" inputmode="numeric" maxlength="6"></div>
-        <label class="rc-caja" data-r="otroFila" title="Las sueltas llegaron en otro embalaje: suma 1 envase"><small>Envase</small><input type="checkbox" data-r="otroEmb" checked><span>✓</span></label>
+        <button type="button" class="rc-ok-btn" data-r="confirmar" aria-label="Confirmar el conteo"><small>&nbsp;</small><span>✓</span></button>
       </div>
+      <label class="rc-interruptor" data-r="otroFila" hidden><input type="checkbox" data-r="otroEmb" checked><span></span> Las sueltas vienen en otro embalaje (suma 1 envase)</label>
       <div class="rc-total" data-r="total">Total: <b>0 unidades</b></div>
-    </div>
-
-    <div class="rc-sec"><label class="rc-et"><span class="rc-paso">5</span> Ubicación</label>
-      <div class="rc-opc rc-opc3" data-r="ubicaciones"></div></div>
-
-    <div class="rc-botones">
-      <button type="button" class="btn sec rc-cancelar" data-r="cancelar">Cancelar</button>
-      <button type="button" class="btn rc-confirmar" data-r="confirmar"><span class="rc-paso rc-paso-b">6</span> <span data-r="txtConfirmar">Confirmar recibido</span></button>
     </div>
 
     <div class="rc-reg"><h4>LO CONTADO EN ESTE REMOLQUE</h4><div data-r="lista"></div></div>
@@ -164,15 +166,13 @@
     el('embalajes').innerHTML = emb.map(e => '<button type="button" data-emb="' + esc(clave(e.clave)) + '" data-nombre="' + esc(e.nombre) + '">' + esc(e.nombre) + '</button>').join('') +
       '<button type="button" class="rc-btn-est" data-r="estibas">Estibas<small data-r="estResumen">sin registrar</small></button>';
     el('anio').value = f.anio || '';
-    el('ubicaciones').innerHTML = [['RECIBO', 'Recibo'], ['PICKING', 'Picking'], ['FECHA CORTA', 'Fecha corta']]
-      .map(u => '<button type="button" data-ubic="' + u[0] + '">' + u[1] + '</button>').join('');
   }
 
   // ============================================================
   // MATERIAL
   // ============================================================
-  /** EAN → material con Reglas_Codigo (Alpina: 7702001 + 5 dígitos + verificador, sin ceros a la izquierda). */
-  function materialDeCodigo(codigo) {
+  /** EAN → material con Reglas_Codigo (Alpina: 7702001 + 5 dígitos + verificador, sin ceros a la izquierda). '' si no aplica. */
+  function materialDeEan(codigo) {
     const c = String(codigo).replace(/\D/g, '');
     for (const r of rec.reglasCodigo || []) {
       if (c.length === Number(r.longitud) && c.indexOf(String(r.prefijo)) === 0) {
@@ -181,49 +181,104 @@
         return m;
       }
     }
-    return c.length >= 3 && c.length <= 6 ? c.replace(/^0+(?=\d{3})/, '') : '';
+    return '';
+  }
+  /** Dígito de control EAN-8/EAN-13/UPC-A correcto. */
+  function digitoOk(c) {
+    if (!/^\d{8}$|^\d{12,14}$/.test(c)) return false;
+    const d = c.split('').map(Number), ctrl = d.pop();
+    const suma = d.reverse().reduce((a, n, i) => a + n * (i % 2 === 0 ? 3 : 1), 0);
+    return (10 - suma % 10) % 10 === ctrl;
+  }
+  /** EAN de Alpina válido (770 2001 + material + verificador): se acepta a la primera lectura. */
+  function esEanAlpina(c) { return !!materialDeEan(c) && digitoOk(String(c)); }
+  /** Código ya asociado a un material: validado por el Key User o asociado en este recibo. */
+  function materialAsociado(c) {
+    const v = (rec.codigos || []).find(x => x.c === c) || (rec.codigosLocales || []).find(x => x.c === c);
+    return v ? v.m : '';
   }
 
   function maestroDe(m) { return (rec.maestro || []).find(x => x.m === m) || null; }
   function esperadoDe(m) { return (rec.esperados || []).filter(e => e.m === m).reduce((a, e) => a + Number(e.c || 0), 0); }
   function esEsperado(m) { return (rec.esperados || []).some(e => e.m === m); }
 
-  function alEscribirMaterial() {
-    const t = el('material').value.trim();
-    el('resultados').hidden = true;
-    if (!t) return limpiarMaterial();
-    if (/^\d+$/.test(t)) {
-      if (t.length >= 8) return elegirPorCodigo(t);            // EAN escaneado o digitado completo
-      if (t.length >= 3) {
-        const m = maestroDe(t.replace(/^0+(?=\d{3})/, ''));
-        if (m) return elegirMaterial(m.m, t);
-        if (t.length >= 5) return elegirPorCodigo(t);
-      }
-      return limpiarMaterial(true);
-    }
-    // Búsqueda por nombre (y por código parcial)
-    const q = clave(t);
-    if (q.length < 2) return;
-    const lista = (rec.maestro || []).filter(x => clave(x.n).indexOf(q) !== -1).slice(0, 8);
-    el('resultados').hidden = !lista.length;
-    el('resultados').innerHTML = lista.map(x => '<button type="button" data-mat="' + esc(x.m) + '"><b>' + esc(x.m) + '</b> · ' + esc(x.n) + '</button>').join('');
+  /** Búsqueda por nombre y código, palabras en cualquier orden, hasta 50 resultados. */
+  function buscar(t) {
+    const palabras = clave(t).split(/\s+/).filter(Boolean);
+    if (!palabras.length) return [];
+    const digitos = /^\d+$/.test(t.trim());
+    return (rec.maestro || []).filter(x => {
+      if (digitos) return x.m.indexOf(t.trim()) === 0;
+      const txt = clave(x.m + ' ' + x.n + ' ' + (x.f || ''));
+      return palabras.every(w => txt.indexOf(w) !== -1);
+    }).sort((a, b) => a.m.length - b.m.length || a.m.localeCompare(b.m));
   }
 
-  function elegirPorCodigo(codigo) {
-    const m = materialDeCodigo(codigo);
-    const enMaestro = m && maestroDe(m);
-    if (enMaestro) return elegirMaterial(m, codigo);
-    f.material = m || codigo; f.codigoLeido = codigo; f.encontrado = false; f.descripcion = 'Pendiente por ingresar a la base de datos';
-    f.esperado = esEsperado(f.material); f.almac = ''; f.noAplica = false;
+  function pintarResultados(lista) {
+    const tope = lista.slice(0, 50);
+    el('resultados').hidden = !tope.length;
+    el('cuenta').hidden = !lista.length;
+    el('cuenta').textContent = lista.length + ' resultado(s)' + (lista.length > 50 ? ' · se muestran 50, escriba más para afinar' : '') + (f.ajeno ? ' · toque el material para asociar el código ' + f.ajeno : '');
+    el('resultados').innerHTML = tope.map(x => '<button type="button" data-mat="' + esc(x.m) + '"><b>' + esc(x.m) + '</b> · ' + esc(x.n) + '</button>').join('');
+  }
+
+  function alEscribirMaterial(enter) {
+    const t = el('material').value.trim();
+    el('resultados').hidden = true; el('cuenta').hidden = true;
+    if (!t) { if (!f.ajeno) limpiarMaterial(); return; }
+    if (/^\d+$/.test(t)) {
+      if (t.length >= 8) return elegirPorCodigo(t, false);           // EAN digitado completo
+      const exacto = maestroDe(t.replace(/^0+(?=\d{3})/, ''));
+      const lista = buscar(t);
+      // Código exacto: se elige solo si ningún otro código empieza igual (o con Enter).
+      if (exacto && (enter || lista.length === 1)) return elegirMaterial(exacto.m, f.ajeno || t);
+      if (enter && t.length >= 3) return elegirPorCodigo(t, false);
+      if (t.length >= 2) pintarResultados(lista);
+      return;
+    }
+    if (clave(t).length >= 2) pintarResultados(buscar(t));
+  }
+
+  /**
+   * Un código leído o digitado (decisión de José, 21-dic):
+   *  A. EAN de Alpina → su material; si no está en el maestro se captura igual y se avisa para actualizarlo.
+   *  B. Código asociado (validado o en este recibo) → su material.
+   *  C. Código de 3 a 6 dígitos: material del maestro, o esperado en el remolque aunque falte en el maestro.
+   *  D. Otro código → NO se acepta: escanear el EAN de la unidad, asociarlo a un material o «sin identificar».
+   */
+  function elegirPorCodigo(codigo, escaneado) {
+    const c = String(codigo).trim();
+    const asociado = materialAsociado(c);
+    if (asociado) { elegirMaterial(asociado, c); f.codigoAsociado = !(rec.codigos || []).some(x => x.c === c); return pintarMaterial(); }
+    const m = esEanAlpina(c) ? materialDeEan(c) : (/^\d{3,6}$/.test(c) ? c.replace(/^0+(?=\d{3})/, '') : '');
+    if (m && maestroDe(m)) return elegirMaterial(m, c);
+    if (m && (esEanAlpina(c) || esEsperado(m))) {
+      limpiarMaterial();
+      f.material = m; f.codigoLeido = c; f.encontrado = false; f.descripcion = 'Pendiente por ingresar a la base de datos';
+      f.esperado = esEsperado(m); f.almac = ''; f.noAplica = false;
+      el('material').value = m;
+      return pintarMaterial();
+    }
+    limpiarMaterial();
+    f.ajeno = c;
+    f.ajenoDigitado = !escaneado && /^\d{3,6}$/.test(c);       // código de material digitado que no existe
+    if (navigator.vibrate) navigator.vibrate([60, 80, 60]);
     pintarMaterial();
   }
 
   function elegirMaterial(m, leido) {
     const x = maestroDe(m);
-    f.material = m; f.codigoLeido = leido || m; f.encontrado = !!x; f.descripcion = x ? x.n : '';
+    const ajeno = f.ajeno;
+    f.material = m; f.codigoLeido = ajeno || leido || m; f.encontrado = !!x; f.descripcion = x ? x.n : '';
     f.esperado = esEsperado(m); f.almac = x ? x.a : ''; f.noAplica = !!(x && x.v === false);
+    f.sinIdentificar = false;
+    if (ajeno) {                                             // código ajeno asociado por el auxiliar: por validar
+      f.codigoAsociado = true; f.ajeno = '';
+      rec.codigosLocales = (rec.codigosLocales || []).filter(y => y.c !== ajeno).concat([{ c: ajeno, m: m }]);
+      C.Almacen.guardar('recibos', rec).catch(() => {});
+    }
     el('material').value = m;
-    el('resultados').hidden = true;
+    el('resultados').hidden = true; el('cuenta').hidden = true;
     pintarMaterial();
     calcularUnidades();
     pintarFecha();
@@ -233,26 +288,60 @@
     const t = el('material').value;
     const r = f.reemplaza, cn = f.conteo;
     f.material = ''; f.descripcion = ''; f.codigoLeido = ''; f.encontrado = true; f.esperado = false; f.almac = '';
+    f.codigoAsociado = false; f.sinIdentificar = false; f.ajeno = ''; f.ajenoDigitado = false;
     f.reemplaza = r; f.conteo = cn;
     if (mantenerTexto) el('material').value = t;
     el('matcard').hidden = true;
   }
 
+  /** Producto que nadie identifica: queda como novedad con descripción; el recibo no cierra sin el líder. */
+  function sinIdentificar() {
+    const capa = hoja('<h3>Producto sin identificar</h3><p>Describa lo que ve en el empaque (marca, sabor, tamaño). Se registra como novedad, se avisa al líder y el recibo no se cierra hasta que él lo resuelva.</p>' +
+      '<textarea data-h="txt" maxlength="120" rows="3" class="rc-txt" placeholder="Ej.: bolsa leche sabor fresa 200 ml"></textarea>' +
+      '<button type="button" class="btn" data-h="ok">Registrar sin identificar</button><button type="button" class="btn sec" data-h="no">Volver</button>');
+    const txt = capa.querySelector('[data-h="txt"]');
+    txt.focus();
+    capa.querySelector('[data-h="ok"]').addEventListener('click', () => {
+      const d = txt.value.trim();
+      if (d.length < 3) return C.toast('Escriba una descripción corta del producto.');
+      const leido = f.ajeno;
+      limpiarMaterial();
+      f.sinIdentificar = true; f.material = 'SIN IDENTIFICAR'; f.descripcion = d; f.codigoLeido = leido || ''; f.encontrado = false;
+      el('material').value = '';
+      capa.remove();
+      pintarMaterial();
+      pintarFecha();
+    });
+  }
+
   function pintarMaterial() {
     const card = el('matcard');
-    card.hidden = !f.material;
-    if (!f.material) return;
+    card.hidden = !(f.material || f.ajeno);
+    el('noAplicaFila').hidden = !(f.noAplica || f.sinIdentificar);
+    el('noAplica').checked = f.noAplica;
+    if (f.ajeno) {
+      card.className = 'rc-mat mal';
+      if (f.ajenoDigitado) {
+        card.innerHTML = '<b>El material ' + esc(f.ajeno) + ' no existe en el maestro</b>Revise el código, escanee el empaque o búsquelo por nombre (botón ABC).' +
+          '<span class="rc-acc"><button type="button" data-accion="sinid">Sin identificar</button></span>';
+        return guardarBorrador();
+      }
+      card.innerHTML = '<b>Código ' + esc(f.ajeno) + ': no es el código de la unidad</b>Escanee el código de barras que empieza por <b class="rc-in">770</b>. Si está seguro de qué producto es:' +
+        '<span class="rc-acc"><button type="button" data-accion="asociar">Buscar y asociar</button><button type="button" data-accion="sinid">Sin identificar</button></span>';
+      return guardarBorrador();
+    }
+    if (!f.material) return guardarBorrador();
     const x = maestroDe(f.material);
     card.className = 'rc-mat' + (!f.encontrado ? ' desc' : '');
     // Solo las propiedades del material (decisión de José): nada sobre si viene o no en el remolque.
-    card.innerHTML = !f.encontrado
-      ? '<b>' + esc(f.material) + '</b>⚠ Validar el material, no está en la base de datos. Puede continuar: se avisa al líder y queda como novedad.'
-      : '<b>' + esc(f.material) + ' · ' + esc(f.descripcion) + '</b>' +
-        [x && x.a, x && x.f, x && x.e ? x.e.charAt(0) + x.e.slice(1).toLowerCase() + (x.uc ? ' de ' + x.uc + ' und' : '') : '']
-          .filter(Boolean).map(esc).join(' · ') +
-        (f.codigoLeido && f.codigoLeido !== f.material ? '<br>Leído: ' + esc(f.codigoLeido) : '');
-    el('noAplicaFila').hidden = !(f.noAplica);
-    el('noAplica').checked = f.noAplica;
+    card.innerHTML = f.sinIdentificar
+      ? '<b>Producto sin identificar</b>' + esc(f.descripcion) + (f.codigoLeido ? ' · código ' + esc(f.codigoLeido) : '') + '<br>Queda como novedad para el líder.'
+      : !f.encontrado
+        ? '<b>' + esc(f.material) + '</b>⚠ No está en el maestro. Puede continuar: se avisa para actualizarlo y el líder lo valida.'
+        : '<b>' + esc(f.material) + ' · ' + esc(f.descripcion) + '</b>' +
+          [x && x.a, x && x.f, x && x.e ? x.e.charAt(0) + x.e.slice(1).toLowerCase() + (x.uc ? ' de ' + x.uc + ' und' : '') : '']
+            .filter(Boolean).map(esc).join(' · ') +
+          (f.codigoLeido && f.codigoLeido !== f.material ? '<br>Leído: ' + esc(f.codigoLeido) + (f.codigoAsociado ? ' · asociación por validar' : '') : '');
     guardarBorrador();
   }
 
@@ -276,25 +365,12 @@
     const corta = ((cfg.diasFechaCorta || {})[f.almac] || (f.almac === 'SECO' ? 30 : 20));
     const almacen = cfg.diasAlmacenFechaCorta || 15;
     if (d !== null && isNaN(d)) { txt = 'Esa fecha no existe.'; tipo = 'mal'; }
-    else if (d !== null && d < 0) { txt = '⛔ VENCIDO hace ' + (-d) + ' día(s): va a Fecha corta.'; tipo = 'mal'; }
-    else if (d !== null && d < almacen) { txt = '⚠ Vence en ' + d + ' día(s): va a Fecha corta (menos de ' + almacen + ').'; tipo = 'mal'; }
+    else if (d !== null && d < 0) { txt = '⛔ VENCIDO hace ' + (-d) + ' día(s). Avise al líder.'; tipo = 'mal'; }
+    else if (d !== null && d < almacen) { txt = '⚠ Fecha corta: vence en ' + d + ' día(s) (menos de ' + almacen + ').'; tipo = 'mal'; }
     else if (d !== null && d < corta) { txt = '⚠ Riesgo de fecha corta: vence en ' + d + ' días (' + (f.almac || 'material') + ': menos de ' + corta + ').'; tipo = 'adv'; }
     a.hidden = !txt;
     a.className = 'rc-alerta' + (tipo === 'mal' ? ' mal' : '');
     a.textContent = txt;
-    // Vencido o con menos de 15 días: solo Fecha corta.
-    const forzar = d !== null && !isNaN(d) && d < almacen;
-    if (forzar) f.ubicacion = 'FECHA CORTA';
-    else if (f.ubicacion === 'FECHA CORTA' && f._forzada) f.ubicacion = 'RECIBO';
-    f._forzada = forzar;
-    pintarUbicacion(forzar);
-  }
-
-  function pintarUbicacion(forzar) {
-    raiz.querySelectorAll('[data-ubic]').forEach(b => {
-      b.classList.toggle('sel', b.dataset.ubic === f.ubicacion);
-      b.disabled = !!forzar && b.dataset.ubic !== 'FECHA CORTA';
-    });
   }
 
   /** Unidades por embalaje: Embalajes_Material VALIDADO (Material + embalaje), si no el maestro. */
@@ -319,12 +395,12 @@
 
   function pintarTotal() {
     const emb = raiz.querySelector('[data-emb="' + f.embalaje + '"]');
-    el('otroFila').classList.toggle('apagada', !(num(f.sueltas) > 0));
+    el('otroFila').hidden = !(num(f.sueltas) > 0);
     const t = total();
     const caja = el('total');
     let clase = '', nota = '';
     // El total cambia de color con la novedad del material (lo ya contado + este conteo vs lo esperado).
-    if (f.material && t > 0) {
+    if (f.material && !f.sinIdentificar && t > 0) {
       const ya = vigentes().filter(c => c.material === f.material && c.id !== f.reemplaza).reduce((a, c) => a + (Number(c.total) || 0), 0);
       const esp = esperadoDe(f.material), suma = ya + t;
       if (suma === esp) { clase = ' ok'; nota = 'Completo'; }
@@ -340,7 +416,9 @@
 
   // ---------- Conteo en curso: no se pierde si la página se recarga ----------
   function claveBorrador() { return 'cigaa_borrador_' + (C.Sesion.actual ? C.Sesion.actual.dni : ''); }
-  function conDatos() { return !!(f.material || num(f.embalajes) || num(f.sueltas) || f.dia || f.embalaje); }
+  function conDatos() { return !!(f.material || f.ajeno || num(f.embalajes) || num(f.sueltas) || f.dia || f.embalaje); }
+  /** ¿Hay algo escrito además del material? (la × pide confirmación solo en ese caso) */
+  function conMasDatos() { return !!(num(f.embalajes) || num(f.sueltas) || f.dia || f.mes || f.embalaje || f.reemplaza); }
   function guardarBorrador() {
     try {
       if (rec && conDatos()) localStorage.setItem(claveBorrador(), JSON.stringify({ clave: rec.recepcion.clave, f: f }));
@@ -351,14 +429,17 @@
   function restaurar(b) {
     const g = b.f;
     f = nuevoFormulario();
-    if (g.material) { elegirMaterial(g.material, g.codigoLeido); if (g.encontrado === false) { f.material = g.material; f.descripcion = g.descripcion; f.encontrado = false; pintarMaterial(); } }
+    if (g.material && !g.sinIdentificar) { elegirMaterial(g.material, g.codigoLeido); if (g.encontrado === false) { f.material = g.material; f.descripcion = g.descripcion; f.encontrado = false; } }
     Object.assign(f, { dia: g.dia, mes: g.mes, anio: g.anio, noAplica: g.noAplica, embalaje: g.embalaje, unidadesEmb: g.unidadesEmb,
-      embalajes: g.embalajes, sueltas: g.sueltas, sueltasOtroEmb: g.sueltasOtroEmb, ubicacion: g.ubicacion, reemplaza: g.reemplaza, conteo: g.conteo });
+      embalajes: g.embalajes, sueltas: g.sueltas, sueltasOtroEmb: g.sueltasOtroEmb, reemplaza: g.reemplaza, conteo: g.conteo,
+      codigoAsociado: !!g.codigoAsociado, sinIdentificar: !!g.sinIdentificar, ajeno: g.ajeno || '' });
+    if (g.sinIdentificar) Object.assign(f, { material: g.material, descripcion: g.descripcion, codigoLeido: g.codigoLeido, encontrado: false });
+    pintarMaterial();
     el('dia').value = f.dia || ''; el('mes').value = f.mes || ''; el('anio').value = f.anio || '';
     el('uEmb').value = f.unidadesEmb || ''; el('nEmb').value = f.embalajes || ''; el('sueltas').value = f.sueltas || '';
     el('otroEmb').checked = f.sueltasOtroEmb !== false;
     raiz.querySelectorAll('[data-emb]').forEach(x => x.classList.toggle('sel', x.dataset.emb === f.embalaje));
-    el('txtConfirmar').textContent = f.reemplaza ? 'Guardar la corrección' : 'Confirmar recibido';
+    el('corrigiendo').hidden = !f.reemplaza;
     pintarFecha(); pintarTotal();
   }
   // Si la página se va a recargar o cerrar con un conteo a medio llenar, Chrome pide confirmarlo.
@@ -368,8 +449,9 @@
   // CONFIRMAR
   // ============================================================
   function validar() {
+    if (f.ajeno) return 'El código ' + f.ajeno + ' no es de la unidad: escanee el EAN 770…, asócielo a un material o márquelo sin identificar.';
     if (!f.material) return 'Indique el material (escanee, digite el código o búsquelo por nombre).';
-    if (!f.noAplica) {
+    if (!f.noAplica && !(f.sinIdentificar && !f.dia && !f.mes)) {
       const d = diasDeVida();
       if (d === null) return 'Indique la fecha de vencimiento (o «No aplica» si el material no lleva fecha).';
       if (isNaN(d)) return 'La fecha de vencimiento no existe. Revísela.';
@@ -401,12 +483,13 @@
     const cap = {
       id: crypto.randomUUID(), clave: rec.recepcion.clave, documentos: rec.recepcion.documentos, remolque: rec.recepcion.remolque,
       material: f.material, descripcion: f.descripcion, codigoLeido: f.codigoLeido, encontrado: f.encontrado,
-      vence: f.noAplica ? 'NA' : f.anio + '-' + String(f.mes).padStart(2, '0') + '-' + String(f.dia).padStart(2, '0'),
+      vence: f.noAplica || (f.sinIdentificar && !f.dia) ? 'NA' : f.anio + '-' + String(f.mes).padStart(2, '0') + '-' + String(f.dia).padStart(2, '0'),
       dias: f.noAplica ? null : d,
       alerta: f.noAplica || d === null ? '' : d < 0 ? 'VENCIDO' : d < corta ? 'FECHA_CORTA' : '',
       embalaje: emb ? emb.dataset.nombre : '', embalajes: num(f.embalajes), unidadesEmb: num(f.unidadesEmb),
       sueltas: num(f.sueltas), sueltasOtroEmb: !!f.sueltasOtroEmb && num(f.sueltas) > 0, total: total(), envases: envases(),
-      ubicacion: f.ubicacion, conteo: f.conteo || 1, reemplaza: f.reemplaza || null,
+      ubicacion: 'RECIBO', conteo: f.conteo || 1, reemplaza: f.reemplaza || null,
+      codigoAsociado: !!f.codigoAsociado, sinIdentificar: !!f.sinIdentificar,
       dni: s.dni, nombre: s.contexto.nombre, fechaDispositivo: new Date().toISOString(), enviada: false
     };
     // Corrección: el conteo anterior deja de contar (queda en la historia).
@@ -418,12 +501,51 @@
     rec.capturas.push(cap);
     await C.Almacen.guardar('recibos', rec);
     await C.Pendientes.agregar(T_CAPTURA, cap);
-    C.toast('Guardado: ' + fmt(cap.total) + ' und de ' + cap.material + (cap.ubicacion !== 'RECIBO' ? ' · ' + cap.ubicacion : ''));
     f = nuevoFormulario();
     limpiarFormulario();
     pintarTodo();
-    enviar();
     el('material').focus();
+    deshacerPor(cap);
+  }
+
+  // ---------- «Guardado ✓ · Deshacer» durante 5 segundos; después viaja a Google ----------
+  let deshacer = null;
+  function deshacerPor(cap) {
+    cerrarDeshacer(true);
+    const barra = document.createElement('div');
+    barra.className = 'rc-deshacer';
+    barra.innerHTML = '<span>✓ Guardado: <b>' + fmt(cap.total) + ' und</b> de ' + esc(cap.sinIdentificar ? 'producto sin identificar' : cap.material) + '</span><button type="button">Deshacer</button><i></i>';
+    document.body.appendChild(barra);
+    const t = setTimeout(() => cerrarDeshacer(true), 5000);
+    deshacer = { barra: barra, t: t, cap: cap };
+    barra.querySelector('button').addEventListener('click', () => deshacerCaptura(cap));
+  }
+  function cerrarDeshacer(enviarYa) {
+    if (!deshacer) return;
+    clearTimeout(deshacer.t);
+    deshacer.barra.remove();
+    deshacer = null;
+    if (enviarYa) enviar();
+  }
+  async function deshacerCaptura(cap) {
+    cerrarDeshacer(false);
+    const pend = (await C.Pendientes.lista()).find(p => p.tipo === T_CAPTURA && p.datos.id === cap.id);
+    if (!pend) {                                            // ya viajó a Google
+      if (cap.reemplaza) { C.mensaje('Ya se envió', 'La corrección ya llegó a Google. Use Corregir en la lista para cambiarla.'); return enviar(); }
+      await C.Pendientes.agregar(T_ANULAR, { id: cap.id, documentos: rec.recepcion.documentos, motivo: 'Deshecho por el auxiliar' });
+    } else await C.Almacen.borrar('pendientes', pend.id);
+    const i = rec.capturas.findIndex(x => x.id === cap.id);
+    if (i !== -1) { if (pend) rec.capturas.splice(i, 1); else rec.capturas[i].anulada = true; }
+    if (cap.reemplaza) {
+      const viejo = rec.capturas.find(x => x.id === cap.reemplaza);
+      if (viejo && viejo.reemplazada === cap.id) delete viejo.reemplazada;
+      servidor.forEach(x => { if (x.id === cap.reemplaza && x.reemplazada === cap.id) delete x.reemplazada; });
+    }
+    await C.Almacen.guardar('recibos', rec);
+    C.Interfaz.pintarPendientes();
+    pintarTodo();
+    C.toast('Se deshizo el conteo de ' + (cap.sinIdentificar ? 'producto sin identificar' : cap.material) + '.');
+    enviar();
   }
 
   /** Lo pendiente viaja a Google por detrás (si hay enlace sin ventanas). */
@@ -460,7 +582,8 @@
     el('noAplicaFila').hidden = true;
     el('matcard').hidden = true;
     el('resultados').hidden = true;
-    el('txtConfirmar').textContent = 'Confirmar recibido';
+    el('cuenta').hidden = true;
+    el('corrigiendo').hidden = true;
     try { localStorage.removeItem(claveBorrador()); } catch (e) { /* sin acción */ }
     raiz.querySelectorAll('[data-emb]').forEach(b => b.classList.remove('sel'));
     pintarFecha();
@@ -493,13 +616,29 @@
       const esp = esperadoDe(g.material);
       g.estado = g.total === esp ? 'OK' : g.total < esp ? 'FALTANTE' : 'SOBRANTE';
       return g;
-    }).sort((a, b) => b.capturas[b.capturas.length - 1].fechaDispositivo.localeCompare(a.capturas[a.capturas.length - 1].fechaDispositivo));
+    }).sort((a, b) => String(b.capturas[b.capturas.length - 1].fechaDispositivo || '').localeCompare(String(a.capturas[a.capturas.length - 1].fechaDispositivo || '')));
   }
 
   function pintarTodo() {
     if (!rec) return;
     pintarLista();
-    pintarUbicacion(f._forzada);
+    pintarAcumulado();
+  }
+
+  /** Envases recibidos por tipo (incluye el envase extra de las sueltas) + estibas. */
+  function pintarAcumulado() {
+    const porTipo = {};
+    vigentes().forEach(c => {
+      const n = (Number(c.embalajes) || 0) + (c.sueltasOtroEmb && Number(c.sueltas) > 0 ? 1 : 0);
+      if (!n) return;
+      const k = c.embalaje || 'Otro';
+      porTipo[k] = (porTipo[k] || 0) + n;
+    });
+    const e = rec.estibas || {};
+    const est = Object.keys(e).reduce((a, k) => a + (Number(e[k]) || 0), 0);
+    const partes = Object.keys(porTipo).map(k => esc(k) + ' <b>' + fmt(porTipo[k]) + '</b>');
+    if (est) partes.push('Estibas <b>' + est + '</b>');
+    el('acumulado').innerHTML = partes.length ? 'Recibidos: ' + partes.join(' · ') : 'Recibidos: aún nada';
   }
 
   function pintarLista() {
@@ -517,10 +656,10 @@
       const abierto = abiertos[x.material];
       return '<div class="rc-item' + (abierto ? ' abierto' : '') + '" data-grupo="' + esc(x.material) + '">' +
         '<div class="rc-fila"><b>' + esc(x.material) + ' · ' + esc(x.descripcion || '') + '</b><span class="rc-chip rc-' + e[1] + '">' + e[0] + '</span></div>' +
-        '<small>' + fmt(x.total) + ' und en ' + x.capturas.length + ' conteo(s)' + (x.encontrado ? '' : ' · ⚠ no está en la base de datos') + '</small>' +
+        '<small>' + fmt(x.total) + ' und en ' + x.capturas.length + ' conteo(s)' + (x.encontrado ? '' : ' · ⚠ ' + (x.material === 'SIN IDENTIFICAR' ? 'novedad para el líder' : 'no está en el maestro')) + '</small>' +
         (abierto ? x.capturas.map(c => '<div class="rc-cap">' +
           esc(c.embalaje || 'Sueltas') + ' · ' + (c.embalajes ? c.embalajes + ' × ' + c.unidadesEmb + (c.sueltas ? ' + ' + c.sueltas : '') : c.sueltas) + ' = <b>' + fmt(c.total) + '</b>' +
-          ' · ' + (c.vence === 'NA' ? 'sin fecha' : 'vence ' + esc(String(c.vence).split('-').reverse().join('/'))) + ' · ' + esc(c.ubicacion || 'RECIBO') +
+          ' · ' + (c.vence === 'NA' ? 'sin fecha' : 'vence ' + esc(String(c.vence).split('-').reverse().join('/'))) +
           (c.alerta ? ' · <b class="rc-rojo">' + esc(c.alerta.replace('_', ' ')) + '</b>' : '') +
           '<br><span class="rc-quien">' + esc(c.nombre || '') + (c.enviada ? '' : ' · por enviar') + '</span>' +
           ((c.dni === s.dni || puedeOtros) ? '<span class="rc-acc"><button type="button" data-corregir="' + esc(c.id) + '">Corregir</button><button type="button" data-anular="' + esc(c.id) + '">Anular</button></span>' : '') +
@@ -539,20 +678,23 @@
     if (!c) return;
     f = nuevoFormulario();
     f.reemplaza = c.id;
-    elegirMaterial(c.material, c.codigoLeido);
-    if (!f.encontrado) { f.material = c.material; f.descripcion = c.descripcion; f.encontrado = false; pintarMaterial(); }
+    if (c.material === 'SIN IDENTIFICAR') { Object.assign(f, { sinIdentificar: true, material: c.material, descripcion: c.descripcion, codigoLeido: c.codigoLeido || '', encontrado: false }); pintarMaterial(); }
+    else {
+      elegirMaterial(c.material, c.codigoLeido);
+      if (!f.encontrado) { f.material = c.material; f.descripcion = c.descripcion; f.encontrado = false; pintarMaterial(); }
+    }
     if (c.vence === 'NA') { f.noAplica = true; el('noAplica').checked = true; el('noAplicaFila').hidden = false; }
     else if (c.vence) { const p = String(c.vence).split('-'); f.anio = p[0]; f.mes = String(Number(p[1])); f.dia = String(Number(p[2])); el('anio').value = f.anio; el('mes').value = f.mes; el('dia').value = f.dia; }
     const b = Array.from(raiz.querySelectorAll('[data-emb]')).find(x => x.dataset.nombre === c.embalaje);
     raiz.querySelectorAll('[data-emb]').forEach(x => x.classList.toggle('sel', x === b));
     f.embalaje = b ? b.dataset.emb : '';
     f.embalajes = String(c.embalajes || ''); f.unidadesEmb = String(c.unidadesEmb || ''); f.sueltas = String(c.sueltas || '');
-    f.sueltasOtroEmb = !!c.sueltasOtroEmb; f.ubicacion = c.ubicacion || 'RECIBO';
+    f.sueltasOtroEmb = !!c.sueltasOtroEmb || !num(c.sueltas);
     el('nEmb').value = f.embalajes; el('uEmb').value = f.unidadesEmb; el('sueltas').value = f.sueltas; el('otroEmb').checked = f.sueltasOtroEmb || !num(f.sueltas);
     pintarFecha(); pintarTotal();
-    el('txtConfirmar').textContent = 'Guardar la corrección';
+    el('corrigiendo').hidden = false;
     raiz.scrollIntoView({ behavior: 'smooth' });
-    C.toast('Corrija lo necesario y guarde. El conteo anterior queda en el historial.');
+    C.toast('Corrija lo necesario y toque ✓. El conteo anterior queda en el historial.');
   }
 
   function anular(id) {
@@ -591,6 +733,7 @@
       rec.estibas = est;
       await C.Almacen.guardar('recibos', rec);
       pintarEstibas();
+      pintarAcumulado();
       await C.Pendientes.agregar(T_ESTIBAS, { documentos: rec.recepcion.documentos, estibas: est });
       capa.remove();
       C.toast('Estibas guardadas.');
@@ -626,19 +769,24 @@
       video.srcObject = flujo;
       await video.play();
       const lector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'code_128', 'upc_a', 'itf'] });
+      // EAN de Alpina con dígito correcto: a la primera. Cualquier otro código: dos lecturas iguales seguidas.
+      let anterior = '';
       const leer = async () => {
         if (!activo) return;
         try {
           const r = await lector.detect(video);
           if (r && r.length) {
-            const codigo = r[0].rawValue;
-            cerrar();
-            if (navigator.vibrate) navigator.vibrate(80);
-            el('material').value = codigo;
-            return elegirPorCodigo(codigo);
+            const codigo = String(r[0].rawValue || '').trim();
+            if (esEanAlpina(codigo) || codigo === anterior) {
+              cerrar();
+              if (navigator.vibrate) navigator.vibrate(80);
+              el('material').value = codigo;
+              return elegirPorCodigo(codigo, true);
+            }
+            anterior = codigo;
           }
         } catch (e) { /* se intenta de nuevo */ }
-        setTimeout(leer, 180);
+        setTimeout(leer, 150);
       };
       leer();
     } catch (e) {
@@ -671,7 +819,24 @@
   function conectar() {
     let espera = null;
     el('material').addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(alEscribirMaterial, 250); });
-    el('material').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(espera); alEscribirMaterial(); } });
+    el('material').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(espera); alEscribirMaterial(true); } });
+    el('abc').addEventListener('click', () => {
+      const letras = el('material').getAttribute('inputmode') !== 'text';
+      el('material').setAttribute('inputmode', letras ? 'text' : 'numeric');
+      el('material').placeholder = letras ? 'Escriba el nombre o el código' : 'Escanee o digite';
+      el('abc').textContent = letras ? '123' : 'ABC';
+      el('material').blur();
+      setTimeout(() => el('material').focus(), 30);         // el teclado cambia al volver a enfocar
+    });
+    el('matcard').addEventListener('click', e => {
+      const b = e.target.closest('[data-accion]');
+      if (!b) return;
+      if (b.dataset.accion === 'sinid') return sinIdentificar();
+      el('material').value = '';
+      el('material').setAttribute('inputmode', 'text'); el('abc').textContent = '123';
+      el('material').placeholder = 'Nombre del producto para asociar ' + f.ajeno;
+      el('material').blur(); setTimeout(() => el('material').focus(), 30);
+    });
     el('camara').addEventListener('click', escanear);
     el('resultados').addEventListener('click', e => { const b = e.target.closest('[data-mat]'); if (b) elegirMaterial(b.dataset.mat); });
     ['dia', 'mes', 'anio'].forEach(k => el(k).addEventListener('change', () => { f[k] = el(k).value; pintarFecha(); }));
@@ -690,13 +855,13 @@
     el('uEmb').addEventListener('input', () => { f.unidadesEmb = el('uEmb').value; pintarTotal(); });
     el('sueltas').addEventListener('input', () => { f.sueltas = el('sueltas').value; pintarTotal(); });
     el('otroEmb').addEventListener('change', () => { f.sueltasOtroEmb = el('otroEmb').checked; pintarTotal(); });
-    el('ubicaciones').addEventListener('click', e => { const b = e.target.closest('[data-ubic]'); if (b && !b.disabled) { f.ubicacion = b.dataset.ubic; pintarUbicacion(f._forzada); } });
     el('confirmar').addEventListener('click', confirmar);
-    el('cancelar').addEventListener('click', () => {
-      if (!conDatos()) return el('material').focus();
-      preguntar(f.reemplaza ? '¿Cancelar la corrección?' : '¿Cancelar este conteo?', 'Se borra lo que lleva escrito en pantalla. No se envía nada a Google.', 'Sí, cancelar', () => { f = nuevoFormulario(); limpiarFormulario(); el('material').focus(); });
+    // La × borra todo lo que hay en pantalla; si hay datos además del material, lo confirma.
+    el('borrarMat').addEventListener('click', () => {
+      const limpiar = () => { f = nuevoFormulario(); limpiarFormulario(); el('material').focus(); };
+      if (!conMasDatos()) return limpiar();
+      preguntar(f.reemplaza ? '¿Cancelar la corrección?' : '¿Borrar este conteo?', 'Se borra lo que lleva escrito en pantalla. No se envía nada a Google.', 'Sí, borrar', limpiar, true);
     });
-    el('borrarMat').addEventListener('click', () => { el('material').value = ''; limpiarMaterial(); el('resultados').hidden = true; pintarTotal(); el('material').focus(); });
     el('embalajes').addEventListener('click', e => { if (e.target.closest('[data-r="estibas"]') && rec) estibas(); });
     el('terminar').addEventListener('click', () => C.mensaje('Terminar conteo', 'La revisión del conteo y el cierre del recibo llegan en la entrega 2.2b. Por ahora todo lo contado ya queda guardado en Google.'));
     el('lista').addEventListener('click', e => {

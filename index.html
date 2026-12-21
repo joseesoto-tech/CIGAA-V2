@@ -184,14 +184,15 @@
           <p class="sub">Se guardan en este equipo, solo para su usuario.</p>
           <label for="prefProgramacion">Actualizar la Programación de recepción</label>
           <div class="campo"><select id="prefProgramacion">
-            <option value="1">Cada minuto (recomendado)</option>
+            <option value="0.5">Cada 30 segundos (recomendado)</option>
+            <option value="1">Cada minuto</option>
             <option value="5">Cada 5 minutos</option>
             <option value="10">Cada 10 minutos</option>
             <option value="30">Cada 30 minutos</option>
             <option value="60">Cada hora</option>
             <option value="0">Solo cuando toque Actualizar</option>
           </select></div>
-          <p class="sub">Al volver a la pantalla, si la última consulta es más reciente que este tiempo, se muestra al instante sin conectarse a Google. Recibir nunca espera: Google lo confirma por detrás con el estado real.</p>
+          <p class="sub">Al entrar a la pantalla o volver a CIGAA se muestra al instante lo guardado y Google se consulta por detrás. Recibir nunca espera: Google lo confirma por detrás con el estado real.</p>
           <div class="mensaje" id="msjPref" hidden></div>
         </div>
       </section>

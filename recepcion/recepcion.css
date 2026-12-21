@@ -166,7 +166,10 @@
 .rc-botones { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 18px; }
 .rc-botones .rc-confirmar, .rc-botones .rc-cancelar { margin-top: 0; height: 56px; }
 
-/* 2.2.3: Estibas junto a Fardos */
-.rc-btn-est { background: var(--azul) !important; color: #fff !important; border-color: var(--azul) !important; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-weight: 800; }
-.rc-btn-est small { font-weight: 600; font-size: 11px; opacity: .9; }
-.rc-btn-est.con { background: var(--exito) !important; border-color: var(--exito) !important; }
+/* 2.2.4: el embalaje elegido es lo que más resalta; Estibas queda discreto */
+.rc-opc button.sel { background: var(--azul) !important; border-color: var(--azul) !important; color: #fff !important; box-shadow: 0 2px 6px rgba(0,114,188,.35); }
+.rc-opc button[data-emb].sel::before { content: '✓ '; }
+.rc-btn-est { background: #fff !important; color: var(--texto2) !important; border: 1.5px dashed var(--borde) !important; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-weight: 700; }
+.rc-btn-est small { font-weight: 600; font-size: 11px; color: var(--texto2); }
+.rc-btn-est.con { border-style: solid !important; border-color: var(--exito) !important; color: var(--exito) !important; }
+.rc-btn-est.con small { color: var(--exito); }

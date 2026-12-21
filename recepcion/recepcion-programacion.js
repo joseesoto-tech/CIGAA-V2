@@ -13,7 +13,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.3.0';
+  C.versiones.Recepción = '2.3.1';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -65,7 +65,7 @@
 
   function el(nombre) { return raiz.querySelector('[data-r="' + nombre + '"]'); }
   function visible() { return raiz && !raiz.hidden; }
-  function minutosPref() { return Number(C.Preferencias.leer('prog_refresco_min', 1)); }
+  function minutosPref() { return Number(C.Preferencias.leer('prog_refresco_min', 0.5)); }
   function clave(sufijo) { const s = C.Sesion.actual; return sufijo + '_' + s.contexto.cedi + (sufijo === 'programacion' ? '' : '_' + s.dni); }
 
   // ---------- Carga ----------
@@ -84,7 +84,8 @@
     if (propio) {
       datos = memo.datos;
       pintar('Actualizado a las ' + datos.hora);
-      const viejo = minutos !== 0 && Date.now() - memo.ts >= minutos * 60000;
+      // 2.3.1: al entrar siempre se consulta por detrás (salvo que la consulta tenga menos de 10 s).
+      const viejo = minutos !== 0 && Date.now() - memo.ts >= 10000;
       if (viejo && navigator.onLine && !(op && op.rearmado)) actualizar();
       return;
     }
@@ -122,7 +123,11 @@
     if (!visible() || !memo || !C.enlaceAbierto() || actualizando) return;
     const minutos = minutosPref();
     if (minutos !== 0 && Date.now() - memo.ts >= minutos * 60000) actualizar();
-  }, 15000);
+  }, 5000);
+  // Al volver a CIGAA (pantalla encendida, otra aplicación, regresa la señal): refrescar ya.
+  window.addEventListener('cigaa:volver', () => {
+    if (visible() && memo && navigator.onLine && minutosPref() !== 0 && Date.now() - memo.ts >= 5000) actualizar();
+  });
 
   /**
    * Un solo viaje: primero entrega a Google los registros pendientes del equipo (p. ej. recibos iniciados
@@ -490,6 +495,11 @@
     if (res.estado === 'CONFIRMADO' || res.estado === 'DUPLICADO') {
       // Desde ya este es «mi recibo abierto» (un auxiliar solo puede tener uno), aunque la lista no se haya refrescado.
       if (datos && rec.dni === C.Sesion.actual.dni) datos.miRecibo = { id: res.idRecepcion, remolque: item.datos.remolque || '', documentos: item.datos.documentos || rec.recepcion.documentos || [] };
+      // Otro recibo en Google para el mismo remolque (el anterior se anuló o se borró): lo viejo del equipo no sirve.
+      if (rec.idServidor && res.idRecepcion && rec.idServidor !== res.idRecepcion) {
+        rec.capturas = (rec.capturas || []).filter(c => !c.enviada);
+        rec.estibas = {};
+      }
       rec.idServidor = res.idRecepcion || rec.idServidor;
       rec.confirmado = true;
       rec.iniciadoPor = res.continua ? res.iniciadoPor : '';

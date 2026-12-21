@@ -23,7 +23,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.3.0';
+  C.versiones.Recibo = '2.3.1';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -147,11 +147,44 @@
   function traerDelServidor() {
     if (!rec || !navigator.onLine || !C.enlaceAbierto()) return;
     const s = C.Sesion.actual;
+    if (trayendo) return;
+    trayendo = true;
     C.conGoogle(llamar => llamar('recepcionCapturas', s.token, rec.recepcion.documentos), { fondo: true, texto: 'Trayendo los conteos del remolque' })
-      .then(r => { if (r && r.abierto) { servidor = r.capturas || []; if (visible()) pintarLista(); } })
-      .catch(() => {});
+      .then(r => aplicarServidor(r))
+      .catch(() => {})
+      .finally(() => { trayendo = false; });
   }
-  setInterval(() => { if (visible() && rec) traerDelServidor(); }, 60000);
+  let trayendo = false;
+
+  /** Google es la verdad de lo ya enviado: conteos vigentes, estibas y si el recibo sigue abierto. */
+  async function aplicarServidor(r) {
+    if (!r || !rec) return;
+    const pendientes = await C.Pendientes.lista().catch(() => []);
+    if (!r.abierto) {
+      // El recibo ya no está abierto en Google (anulado, terminado o borrado de la hoja) y no hay un inicio por confirmar.
+      const inicio = pendientes.some(p => p.tipo === 'RECEPCION_INICIO' && p.datos.clave === rec.recepcion.clave);
+      if (!inicio && rec.confirmado) {
+        rec.cerrado = 'Google';
+        await C.Almacen.guardar('recibos', rec);
+        if (visible()) vacio('Este recibo ya no está abierto en Google (se anuló, se terminó o se quitó de la hoja). En <b>Programación</b> pulse <b>Recibir</b> para empezar o continuar.');
+      }
+      return;
+    }
+    servidor = r.capturas || [];
+    // Lo enviado que Google ya no tiene vigente (anulado desde otro equipo o de un recibo anterior) sale del equipo.
+    const enGoogle = {};
+    servidor.forEach(c => { enGoogle[c.id] = 1; });
+    const enCola = {};
+    pendientes.forEach(p => { if (p.datos && p.datos.id) enCola[p.datos.id] = 1; });
+    rec.capturas = (rec.capturas || []).filter(c => !c.enviada || enGoogle[c.id] || enCola[c.id] || c.anulada || c.reemplazada);
+    // Estibas: las de Google, salvo que este equipo tenga unas por enviar.
+    if (r.estibas && !pendientes.some(p => p.tipo === T_ESTIBAS)) rec.estibas = r.estibas;
+    await C.Almacen.guardar('recibos', rec);
+    if (visible()) { pintarEstibas(); pintarTodo(); }
+  }
+  // 2.3.1: cada 20 s mientras se ve el recibo, y al volver a CIGAA.
+  setInterval(() => { if (visible() && rec) traerDelServidor(); }, 20000);
+  window.addEventListener('cigaa:volver', () => { if (visible() && rec) traerDelServidor(); });
 
   // ============================================================
   // OPCIONES (fecha, embalajes, ubicaciones)
@@ -506,37 +539,47 @@
     pintarTodo();
     el('material').focus();
     deshacerPor(cap);
+    enviar();                                               // 2.3.1: viaja a Google al instante
   }
 
   // ---------- «Guardado ✓ · Deshacer» durante 5 segundos; después viaja a Google ----------
   let deshacer = null;
   function deshacerPor(cap) {
-    cerrarDeshacer(true);
+    cerrarDeshacer();
     const barra = document.createElement('div');
     barra.className = 'rc-deshacer';
     barra.innerHTML = '<span>✓ Guardado: <b>' + fmt(cap.total) + ' und</b> de ' + esc(cap.sinIdentificar ? 'producto sin identificar' : cap.material) + '</span><button type="button">Deshacer</button><i></i>';
     document.body.appendChild(barra);
-    const t = setTimeout(() => cerrarDeshacer(true), 5000);
+    const t = setTimeout(() => cerrarDeshacer(), 5000);
     deshacer = { barra: barra, t: t, cap: cap };
     barra.querySelector('button').addEventListener('click', () => deshacerCaptura(cap));
   }
-  function cerrarDeshacer(enviarYa) {
+  function cerrarDeshacer() {
     if (!deshacer) return;
     clearTimeout(deshacer.t);
     deshacer.barra.remove();
     deshacer = null;
-    if (enviarYa) enviar();
   }
   async function deshacerCaptura(cap) {
-    cerrarDeshacer(false);
+    cerrarDeshacer();
     const pend = (await C.Pendientes.lista()).find(p => p.tipo === T_CAPTURA && p.datos.id === cap.id);
-    if (!pend) {                                            // ya viajó a Google
-      if (cap.reemplaza) { C.mensaje('Ya se envió', 'La corrección ya llegó a Google. Use Corregir en la lista para cambiarla.'); return enviar(); }
+    let restituir = null;
+    if (!pend) {
+      // Ya viajó a Google: se anula (queda en el historial como «Deshecho por el auxiliar»).
       await C.Pendientes.agregar(T_ANULAR, { id: cap.id, documentos: rec.recepcion.documentos, motivo: 'Deshecho por el auxiliar' });
+      // Si era una corrección, Google ya dejó el conteo anterior en Vigente = NO: se vuelve a registrar igual.
+      if (cap.reemplaza) {
+        const viejo = (rec.capturas || []).concat(servidor).find(x => x.id === cap.reemplaza);
+        if (viejo) {
+          restituir = Object.assign({}, viejo, { id: crypto.randomUUID(), reemplaza: null, clave: rec.recepcion.clave, documentos: rec.recepcion.documentos, remolque: rec.recepcion.remolque, reemplazada: undefined, anulada: false, enviada: false, fechaDispositivo: new Date().toISOString() });
+          viejo.anulada = true;
+        }
+      }
     } else await C.Almacen.borrar('pendientes', pend.id);
     const i = rec.capturas.findIndex(x => x.id === cap.id);
     if (i !== -1) { if (pend) rec.capturas.splice(i, 1); else rec.capturas[i].anulada = true; }
-    if (cap.reemplaza) {
+    if (restituir) { rec.capturas.push(restituir); await C.Pendientes.agregar(T_CAPTURA, restituir); }
+    else if (cap.reemplaza) {
       const viejo = rec.capturas.find(x => x.id === cap.reemplaza);
       if (viejo && viejo.reemplazada === cap.id) delete viejo.reemplazada;
       servidor.forEach(x => { if (x.id === cap.reemplaza && x.reemplazada === cap.id) delete x.reemplazada; });

@@ -13,7 +13,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.3.1';
+  C.versiones.Recepción = '2.3.2';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -27,6 +27,7 @@
   const NOMBRE_GRUPO = { BODEGA: 'EN BODEGA', PARQUEADERO: 'PARQUEADERO', TRANSITO: 'TRÁNSITO' };
   const TIPO_INICIO = 'RECEPCION_INICIO';
   const TIPO_ANULAR = 'RECEPCION_ANULAR';
+  const TIPO_VALIDAR = 'RECEPCION_VALIDAR';
 
   let datos = null;            // respuesta de recepcionProgramacion (+ recibos por confirmar de este equipo)
   let filtro = '';             // etiqueta activa
@@ -42,6 +43,7 @@
       <div><h2>Programación de recepción</h2><p data-r="subtitulo">Pedidos que vienen en camino · Toque una tarjeta para filtrar; tóquela otra vez para quitar el filtro.</p></div>
       <div class="rec-cab-der"><span class="rec-hora" data-r="hora"></span><button type="button" class="rec-bt sec" data-r="actualizar">↻ Actualizar</button></div>
     </div>
+    <button type="button" class="rec-validar" data-r="validar" hidden></button>
     <div class="rec-kpis" data-r="kpis"></div>
     <div class="rec-busq">
       <div><label>Remisión</label><input data-r="remision" inputmode="search" placeholder="Número de remisión" autocomplete="off"></div>
@@ -185,6 +187,10 @@
     el('kpis').innerHTML = ETIQUETAS.map(k =>
       '<button type="button" class="rec-k ' + k.clase + (filtro === k.id ? ' sel' : '') + '" data-filtro="' + k.id + '" aria-pressed="' + (filtro === k.id) + '">' +
       '<span>' + k.titulo + '</span><b>' + cuenta(k.id) + '</b><small>' + k.texto + '</small></button>').join('');
+    const pv = (datos.porValidar || []).filter(x => !validadosLocal[x.idCaptura]);
+    el('validar').hidden = !pv.length;
+    el('validar').innerHTML = '⚠ <b>' + pv.length + ' conteo(s) esperan su validación</b> (material sin maestro o sin identificar) <span>Revisar</span>';
+    if (capaValidar) pintarValidar();
     pintarLista();
   }
 
@@ -254,6 +260,7 @@
   // ---------- Eventos ----------
   function conectar() {
     raiz.addEventListener('click', e => {
+      if (e.target.closest('[data-r="validar"]')) return abrirValidar();
       const k = e.target.closest('[data-filtro]');
       if (k) { filtro = filtro === k.dataset.filtro ? '' : k.dataset.filtro; return pintar(el('hora').textContent); }
       const r = e.target.closest('[data-recibir]');
@@ -318,6 +325,68 @@
   }
 
   // ---------- Anular el inicio (sin conteos) ----------
+  // ============================================================
+  // POR VALIDAR (líder, 2.2b-1): material sin maestro o producto sin identificar
+  // ============================================================
+  let capaValidar = null;
+  const validadosLocal = {};                 // ya decididos en este equipo (mientras Google los aplica)
+  function abrirValidar() {
+    capaValidar = document.createElement('div');
+    capaValidar.className = 'rec-capa';
+    capaValidar.innerHTML = '<div class="rec-hoja rec-val" role="dialog" aria-modal="true"></div>';
+    document.body.appendChild(capaValidar);
+    capaValidar.addEventListener('click', e => { if (e.target === capaValidar) { capaValidar.remove(); capaValidar = null; } });
+    pintarValidar();
+  }
+  function pintarValidar() {
+    if (!capaValidar || !document.body.contains(capaValidar)) { capaValidar = null; return; }
+    const pv = (datos.porValidar || []).filter(x => !validadosLocal[x.idCaptura]);
+    const caja = capaValidar.querySelector('.rec-hoja');
+    caja.innerHTML = '<h3>Por validar (' + pv.length + ')</h3>' +
+      '<p>El recibo no se puede finalizar hasta que usted resuelva estos conteos.</p>' +
+      (pv.length ? pv.map(x => {
+        const sinId = x.material === 'SIN IDENTIFICAR';
+        return '<div class="rec-val-it" data-cap="' + esc(x.idCaptura) + '">' +
+          '<b>' + (sinId ? 'Sin identificar: ' + esc(x.descripcion) : esc(x.material) + ' · no está en el maestro') + '</b>' +
+          '<small>Remolque ' + esc(x.remolque) + ' · ' + esc(x.total) + ' und' + (x.embalaje ? ' en ' + esc(x.embalaje) : '') +
+          (x.codigo ? ' · código ' + esc(x.codigo) : '') + ' · contó ' + esc(x.nombre) + '</small>' +
+          '<div class="rec-val-acc">' +
+          (sinId ? '' : '<button type="button" class="btn" data-dec="VALIDAR">Validar</button>') +
+          '<input data-mat inputmode="numeric" placeholder="Material" maxlength="8"><button type="button" class="btn sec" data-dec="ASIGNAR">Asignar</button>' +
+          '<button type="button" class="btn sec rec-peligro-t" data-dec="RECHAZAR">Rechazar</button></div></div>';
+      }).join('') : '<p class="rec-nada">No hay conteos por validar.</p>') +
+      '<button type="button" class="btn sec" data-r="cerrarVal">Cerrar</button>';
+    caja.querySelector('[data-r="cerrarVal"]').addEventListener('click', () => { capaValidar.remove(); capaValidar = null; });
+    caja.querySelectorAll('[data-dec]').forEach(b => b.addEventListener('click', () => {
+      const it = b.closest('[data-cap]');
+      const dec = b.dataset.dec;
+      const datosVal = { idCaptura: it.dataset.cap, decision: dec };
+      if (dec === 'ASIGNAR') {
+        datosVal.material = it.querySelector('[data-mat]').value.trim();
+        if (!/^\d{3,8}$/.test(datosVal.material)) { it.querySelector('[data-mat]').focus(); return C.toast('Escriba el código del material a asignar.'); }
+      }
+      if (dec === 'RECHAZAR') {
+        const motivo = prompt('Motivo del rechazo (el conteo deja de contar en el recibo):');
+        if (!motivo || motivo.trim().length < 3) return C.toast('Escriba el motivo del rechazo.');
+        datosVal.motivo = motivo.trim();
+      }
+      validar(datosVal);
+    }));
+  }
+  /** Al instante en pantalla; Google lo aplica por detrás (verifica permiso y que el material exista). */
+  async function validar(d) {
+    validadosLocal[d.idCaptura] = 1;
+    await C.Pendientes.agregar(TIPO_VALIDAR, d);
+    datos.porValidar = (datos.porValidar || []).filter(x => x.idCaptura !== d.idCaptura);
+    pintar(el('hora').textContent);
+    C.toast(d.decision === 'VALIDAR' ? 'Conteo validado.' : d.decision === 'ASIGNAR' ? 'Asignado al material ' + d.material + '.' : 'Conteo rechazado.');
+    if (!navigator.onLine) return;
+    C.conGoogle(llamar => traerConPendientes(llamar), { fondo: true, texto: 'Enviando la validación a Google' })
+      .then(res => { if (res && res.t && res.t.avisos.length) C.mensaje('Revise', res.t.avisos.join('\n'), 'error'); })
+      .catch(err => { if (err && (err.tipo === 'SESION' || err.tipo === 'CLAVE')) C.manejarError(err); });
+  }
+  C.trasSincronizar[TIPO_VALIDAR] = async () => {};
+
   function pedirMotivo(r) {
     const capa = document.createElement('div');
     capa.className = 'rec-capa';

@@ -23,9 +23,9 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.3.1';
+  C.versiones.Recibo = '2.3.2';
 
-  const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS';
+  const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS', T_CIERRE = 'RECEPCION_CIERRE';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
 
   let raiz = null;
@@ -48,6 +48,8 @@
     <div class="rc-der"><b data-r="avance">0%</b><small>avance</small></div>
   </div>
   <div class="rc-cuerpo" data-r="cuerpo">
+    <div class="rc-finalizando" data-r="finalizando" hidden>⏳ Finalizando el recibo: Google lo confirma en unos segundos. No hace falta esperar aquí.</div>
+    <div class="rc-recontando" data-r="recontando" hidden></div>
     <div class="rc-corrigiendo" data-r="corrigiendo" hidden>Corrigiendo un conteo · el ✓ guarda la corrección, la × la cancela</div>
     <label class="rc-et"><span class="rc-paso">1</span> Material</label>
     <div class="rc-scan">
@@ -86,7 +88,7 @@
     </div>
 
     <div class="rc-reg"><h4>LO CONTADO EN ESTE REMOLQUE</h4><div data-r="lista"></div></div>
-    <button type="button" class="btn sec" data-r="terminar">Terminar conteo</button>
+    <button type="button" class="btn rc-finalizar" data-r="terminar">Finalizar recibo</button>
   </div>
   <div class="rec-vacio" data-r="vacio" hidden></div>`;
 
@@ -122,6 +124,7 @@
     el('remolque').textContent = rec.recepcion.remolque || '—';
     el('docs').textContent = (rec.recepcion.documentos || []).length + ' documento(s)';
     pintarOpciones();
+    el('finalizando').hidden = !rec.finalizando;
     pintarEstibas();
     pintarTodo();
     traerDelServidor();
@@ -176,11 +179,13 @@
     servidor.forEach(c => { enGoogle[c.id] = 1; });
     const enCola = {};
     pendientes.forEach(p => { if (p.datos && p.datos.id) enCola[p.datos.id] = 1; });
-    rec.capturas = (rec.capturas || []).filter(c => !c.enviada || enGoogle[c.id] || enCola[c.id] || c.anulada || c.reemplazada);
+    // Lo ya enviado: manda la copia de Google (el líder pudo validarlo o asignarlo); en el equipo solo queda
+    // lo que falta por enviar o lo que tiene una acción en cola.
+    rec.capturas = (rec.capturas || []).filter(c => !c.enviada || enCola[c.id] || (!enGoogle[c.id] && (c.anulada || c.reemplazada)));
     // Estibas: las de Google, salvo que este equipo tenga unas por enviar.
     if (r.estibas && !pendientes.some(p => p.tipo === T_ESTIBAS)) rec.estibas = r.estibas;
     await C.Almacen.guardar('recibos', rec);
-    if (visible()) { pintarEstibas(); pintarTodo(); }
+    if (visible()) { pintarEstibas(); pintarTodo(); if (capaRevision) pintarRevision(); }
   }
   // 2.3.1: cada 20 s mientras se ve el recibo, y al volver a CIGAA.
   setInterval(() => { if (visible() && rec) traerDelServidor(); }, 20000);
@@ -496,6 +501,7 @@
   }
 
   function confirmar() {
+    if (rec && rec.finalizando) return C.toast('El recibo se está finalizando: ya no se pueden agregar conteos.');
     const error = validar();
     if (error) return C.toast(error);
     const d = diasDeVida();
@@ -505,6 +511,13 @@
         (d > 0 ? 'vence en más de 5 años.' : 'venció hace más de un año.') + ' Confirme que leyó bien la fecha.', 'Sí, es correcta', () => guardar());
     }
     guardar();
+  }
+
+  /** Una corrección conserva su conteo; si el material ya tiene recuento, lo nuevo también es recuento. */
+  function conteoPara() {
+    if (f.reemplaza) { const v = vigentes().find(c => c.id === f.reemplaza); return v ? (Number(v.conteo) || 1) : (f.conteo || 1); }
+    if (f.conteo >= 2) return 2;
+    return vigentes().some(c => c.material === f.material && Number(c.conteo) >= 2) ? 2 : 1;
   }
 
   async function guardar() {
@@ -521,7 +534,7 @@
       alerta: f.noAplica || d === null ? '' : d < 0 ? 'VENCIDO' : d < corta ? 'FECHA_CORTA' : '',
       embalaje: emb ? emb.dataset.nombre : '', embalajes: num(f.embalajes), unidadesEmb: num(f.unidadesEmb),
       sueltas: num(f.sueltas), sueltasOtroEmb: !!f.sueltasOtroEmb && num(f.sueltas) > 0, total: total(), envases: envases(),
-      ubicacion: 'RECIBO', conteo: f.conteo || 1, reemplaza: f.reemplaza || null,
+      ubicacion: 'RECIBO', conteo: conteoPara(), reemplaza: f.reemplaza || null,
       codigoAsociado: !!f.codigoAsociado, sinIdentificar: !!f.sinIdentificar,
       dni: s.dni, nombre: s.contexto.nombre, fechaDispositivo: new Date().toISOString(), enviada: false
     };
@@ -536,6 +549,7 @@
     await C.Pendientes.agregar(T_CAPTURA, cap);
     f = nuevoFormulario();
     limpiarFormulario();
+    el('recontando').hidden = true;
     pintarTodo();
     el('material').focus();
     deshacerPor(cap);
@@ -650,12 +664,13 @@
   function resumen() {
     const grupos = {};
     vigentes().forEach(c => {
-      const g = grupos[c.material] = grupos[c.material] || { material: c.material, descripcion: c.descripcion, total: 0, capturas: [], encontrado: c.encontrado !== false };
-      g.total += Number(c.total) || 0;
+      const g = grupos[c.material] = grupos[c.material] || { material: c.material, descripcion: c.descripcion, total: 0, c1: 0, c2: 0, recontado: false, capturas: [], encontrado: c.encontrado !== false };
+      if (Number(c.conteo) >= 2) { g.c2 += Number(c.total) || 0; g.recontado = true; } else g.c1 += Number(c.total) || 0;
       g.capturas.push(c);
     });
     return Object.keys(grupos).map(k => {
       const g = grupos[k];
+      g.total = g.recontado ? g.c2 : g.c1;                  // vale el recuento, nunca la suma de los dos conteos
       const esp = esperadoDe(g.material);
       g.estado = g.total === esp ? 'OK' : g.total < esp ? 'FALTANTE' : 'SOBRANTE';
       return g;
@@ -699,9 +714,9 @@
       const abierto = abiertos[x.material];
       return '<div class="rc-item' + (abierto ? ' abierto' : '') + '" data-grupo="' + esc(x.material) + '">' +
         '<div class="rc-fila"><b>' + esc(x.material) + ' · ' + esc(x.descripcion || '') + '</b><span class="rc-chip rc-' + e[1] + '">' + e[0] + '</span></div>' +
-        '<small>' + fmt(x.total) + ' und en ' + x.capturas.length + ' conteo(s)' + (x.encontrado ? '' : ' · ⚠ ' + (x.material === 'SIN IDENTIFICAR' ? 'novedad para el líder' : 'no está en el maestro')) + '</small>' +
+        '<small>' + fmt(x.total) + ' und' + (x.recontado ? ' (recuento; el primer conteo fue ' + fmt(x.c1) + ')' : ' en ' + x.capturas.length + ' conteo(s)') + (x.encontrado ? '' : ' · ⚠ ' + (x.material === 'SIN IDENTIFICAR' ? 'novedad para el líder' : 'no está en el maestro')) + '</small>' +
         (abierto ? x.capturas.map(c => '<div class="rc-cap">' +
-          esc(c.embalaje || 'Sueltas') + ' · ' + (c.embalajes ? c.embalajes + ' × ' + c.unidadesEmb + (c.sueltas ? ' + ' + c.sueltas : '') : c.sueltas) + ' = <b>' + fmt(c.total) + '</b>' +
+          (Number(c.conteo) >= 2 ? '<b class="rc-rec">Recuento</b> · ' : '') + esc(c.embalaje || 'Sueltas') + ' · ' + (c.embalajes ? c.embalajes + ' × ' + c.unidadesEmb + (c.sueltas ? ' + ' + c.sueltas : '') : c.sueltas) + ' = <b>' + fmt(c.total) + '</b>' +
           ' · ' + (c.vence === 'NA' ? 'sin fecha' : 'vence ' + esc(String(c.vence).split('-').reverse().join('/'))) +
           (c.alerta ? ' · <b class="rc-rojo">' + esc(c.alerta.replace('_', ' ')) + '</b>' : '') +
           '<br><span class="rc-quien">' + esc(c.nombre || '') + (c.enviada ? '' : ' · por enviar') + '</span>' +
@@ -839,6 +854,124 @@
   }
 
   // ============================================================
+  // FINALIZAR RECIBO (2.2b-1): revisión → recuento → confirmar diferencias → Google cierra
+  // ============================================================
+  let capaRevision = null;
+  function revision() {
+    if (rec.finalizando) return C.toast('El recibo ya se está finalizando.');
+    capaRevision = hoja('<div data-h="rev"></div>');
+    capaRevision.querySelector('.rec-hoja').classList.add('rc-revision');
+    capaRevision.addEventListener('click', e => { if (e.target === capaRevision) capaRevision = null; });
+    pintarRevision();
+    traerDelServidor();                                     // lo de los otros equipos, por detrás
+  }
+
+  /** Lo que la revisión necesita, calculado en el equipo (instantáneo) con lo último de Google. */
+  function datosRevision() {
+    const r = resumen();
+    const porMat = {};
+    r.forEach(g => { porMat[g.material] = g; });
+    const novedades = [], completos = [];
+    r.forEach(g => {
+      if (g.material === 'SIN IDENTIFICAR') return;
+      if (g.estado === 'OK') completos.push(g); else novedades.push(g);
+    });
+    const vistos = {};
+    (rec.esperados || []).forEach(e => {
+      if (porMat[e.m] || vistos[e.m]) return;
+      vistos[e.m] = 1;
+      novedades.push({ material: e.m, descripcion: e.n, total: 0, estado: 'NO_LLEGO', capturas: [] });
+    });
+    // Esperan al líder: sin identificar o sin maestro, sin validar todavía.
+    const bloqueos = vigentes().filter(c => c.material === 'SIN IDENTIFICAR' || c.encontrado === false)
+      .filter(c => !c.validacionLider || /^PENDIENTE/i.test(c.validacionLider));
+    return { novedades: novedades, completos: completos, bloqueos: bloqueos };
+  }
+
+  async function pintarRevision() {
+    if (!capaRevision || !document.body.contains(capaRevision)) { capaRevision = null; return; }
+    const d = datosRevision();
+    const porEnviar = (await C.Pendientes.lista()).filter(p => p.tipo === T_CAPTURA || p.tipo === T_ANULAR).length;
+    const NOM = { FALTANTE: ['Faltante', 'fal'], SOBRANTE: ['Sobrante', 'sob'], NO_LLEGO: ['No llegó', 'fal'] };
+    const caja = capaRevision.querySelector('[data-h="rev"]');
+    if (!caja) return;
+    const marcado = caja.querySelector('[data-h="conf"]') && caja.querySelector('[data-h="conf"]').checked;
+    caja.innerHTML = '<h3>Finalizar recibo · ' + esc(rec.recepcion.remolque || '') + '</h3>' +
+      '<p class="rc-rev-res"><b class="rc-ok-t">' + d.completos.length + ' completo(s)</b> · <b class="rc-fal-t">' + d.novedades.length + ' con diferencia</b>' +
+      (porEnviar ? ' · <b>' + porEnviar + ' por enviar</b>' : '') + '</p>' +
+      (d.bloqueos.length ? '<div class="rc-bloq"><b>⛔ Esperando validación del líder (' + d.bloqueos.length + ')</b>' +
+        d.bloqueos.map(c => '<div>' + esc(c.material === 'SIN IDENTIFICAR' ? 'Sin identificar: ' + (c.descripcion || '') : c.material + ' (sin maestro)') + ' · ' + fmt(c.total) + ' und</div>').join('') +
+        '<small>El líder lo resuelve desde su CIGAA (Programación › Por validar). Esta pantalla se actualiza sola.</small></div>' : '') +
+      (d.novedades.length ? '<h4>Diferencias</h4>' + d.novedades.map(g => {
+        const e = NOM[g.estado] || NOM.FALTANTE;
+        return '<div class="rc-rev-it"><div><b>' + esc(g.material) + '</b> ' + esc(g.descripcion || '') +
+          '<small>Contado: ' + fmt(g.total) + ' und' + (g.recontado ? ' · ya recontado' : '') + '</small></div>' +
+          '<span class="rc-chip rc-' + e[1] + '">' + e[0] + '</span>' +
+          '<button type="button" class="rc-recontar" data-recontar="' + esc(g.material) + '">Recontar</button></div>';
+      }).join('') : '<p class="rc-nada">Sin diferencias: todo lo esperado está completo.</p>') +
+      (d.completos.length ? '<details class="rc-rev-ok"><summary>Completos (' + d.completos.length + ')</summary>' +
+        d.completos.map(g => '<div>' + esc(g.material) + ' · ' + esc(g.descripcion || '') + ' · ' + fmt(g.total) + ' und</div>').join('') + '</details>' : '') +
+      (d.novedades.length ? '<label class="rc-check rc-conf"><input type="checkbox" data-h="conf"' + (marcado ? ' checked' : '') + '> Revisé y confirmo las ' + d.novedades.length + ' diferencia(s): los faltantes, lo que no llegó y los sobrantes.</label>' : '') +
+      '<button type="button" class="btn rc-finalizar" data-h="fin">Finalizar recibo</button>' +
+      '<button type="button" class="btn sec" data-h="no">Seguir contando</button>';
+    caja.querySelector('[data-h="no"]').addEventListener('click', () => { capaRevision.remove(); capaRevision = null; });
+    caja.querySelectorAll('[data-recontar]').forEach(b => b.addEventListener('click', () => recontar(b.dataset.recontar)));
+    caja.querySelector('[data-h="fin"]').addEventListener('click', () => {
+      if (d.bloqueos.length) return C.toast('Primero el líder debe validar ' + d.bloqueos.length + ' conteo(s).');
+      const conf = caja.querySelector('[data-h="conf"]');
+      if (conf && !conf.checked) return C.toast('Confirme las diferencias para finalizar.');
+      finalizar(d);
+    });
+  }
+
+  /** Recuento: se cuenta TODO el material otra vez; vale el recuento y el primer conteo queda en el historial. */
+  function recontar(material) {
+    if (capaRevision) { capaRevision.remove(); capaRevision = null; }
+    f = nuevoFormulario();
+    limpiarFormulario();
+    f.conteo = 2;
+    const x = maestroDe(material);
+    if (x) elegirMaterial(material, material);
+    else { el('material').value = material; elegirPorCodigo(material, false); }
+    el('recontando').hidden = false;
+    el('recontando').innerHTML = '🔁 <b>Recuento de ' + esc(material) + '</b>: cuente todo el material otra vez. Vale el recuento; el primer conteo queda en el historial.';
+    raiz.scrollIntoView({ behavior: 'smooth' });
+  }
+
+  async function finalizar(d) {
+    capaRevision.remove(); capaRevision = null;
+    rec.finalizando = true;
+    await C.Almacen.guardar('recibos', rec);
+    await C.Pendientes.agregar(T_CIERRE, { clave: rec.recepcion.clave, documentos: rec.recepcion.documentos, remolque: rec.recepcion.remolque, confirmado: true });
+    C.Interfaz.pintarPendientes();
+    el('finalizando').hidden = false;
+    C.toast(navigator.onLine ? 'Finalizando el recibo…' : 'Sin señal: el recibo se finaliza apenas vuelva la conexión.');
+    enviar();
+  }
+
+  C.trasSincronizar[T_CIERRE] = async (res, item) => {
+    const recibos = (await C.Almacen.porDni('recibos', C.Sesion.actual.dni).catch(() => [])) || [];
+    const r = (rec && rec.recepcion && rec.recepcion.clave === item.datos.clave) ? rec : recibos.find(x => x.recepcion && x.recepcion.clave === item.datos.clave && !x.cerrado);
+    if (!r) return;
+    if (res.estado === 'CONFIRMADO' || res.estado === 'DUPLICADO') {
+      r.cerrado = 'Recibido';
+      r.finalizando = false;
+      await C.Almacen.guardar('recibos', r);
+      const activo = await C.Almacen.leer('estado', 'recibo_activo_' + C.Sesion.actual.dni).catch(() => null);
+      if (activo && activo.id === r.id) await C.Almacen.borrar('estado', 'recibo_activo_' + C.Sesion.actual.dni);
+      try { localStorage.removeItem(claveBorrador()); } catch (e) { /* sin acción */ }
+      const z = res.resumen;
+      C.mensaje('Recibo finalizado', 'Remolque ' + (res.remolque || r.recepcion.remolque) + (z ? ': ' + z.materiales + ' materiales, ' + z.completos + ' completos y ' + z.novedad + ' con novedad.' : '.') + ' Quedó «Recibido» en Programación.');
+      if (rec === r) { rec = null; servidor = []; }
+      if (visible()) C.mostrarVista('programacion');
+    } else {
+      r.finalizando = false;                                // Google no lo aceptó (p. ej., falta el líder): se sigue
+      await C.Almacen.guardar('recibos', r);
+      if (visible() && rec === r) el('finalizando').hidden = true;
+    }
+  };
+
+  // ============================================================
   // VENTANAS
   // ============================================================
   function hoja(html) {
@@ -906,7 +1039,7 @@
       preguntar(f.reemplaza ? '¿Cancelar la corrección?' : '¿Borrar este conteo?', 'Se borra lo que lleva escrito en pantalla. No se envía nada a Google.', 'Sí, borrar', limpiar, true);
     });
     el('embalajes').addEventListener('click', e => { if (e.target.closest('[data-r="estibas"]') && rec) estibas(); });
-    el('terminar').addEventListener('click', () => C.mensaje('Terminar conteo', 'La revisión del conteo y el cierre del recibo llegan en la entrega 2.2b. Por ahora todo lo contado ya queda guardado en Google.'));
+    el('terminar').addEventListener('click', () => { if (rec) revision(); });
     el('lista').addEventListener('click', e => {
       const c = e.target.closest('[data-corregir]'), a = e.target.closest('[data-anular]');
       if (c) return corregir(c.dataset.corregir);

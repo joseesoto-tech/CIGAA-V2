@@ -202,3 +202,30 @@
 .rc-deshacer i { position: absolute; left: 0; bottom: 0; height: 3px; background: #7CC4FF; animation: rc-tiempo 5s linear forwards; }
 @keyframes rc-tiempo { from { width: 100%; } to { width: 0; } }
 .rc-txt { width: 100%; border: 1px solid var(--borde); border-radius: 10px; padding: 10px; font-size: 15px; font-family: inherit; margin-bottom: 10px; }
+
+/* ---------- 2.2b-1: finalizar recibo y validación del líder ---------- */
+.rc-finalizar { margin-top: 14px; width: 100%; height: 54px; background: var(--azul-o, #005A96) !important; color: #fff !important; font-weight: 800; }
+.rc-finalizando, .rc-recontando { margin-bottom: 10px; padding: 10px 12px; border-radius: 8px; font-size: 13px; font-weight: 700; }
+.rc-finalizando { background: #E6F1FB; color: #0C447C; }
+.rc-recontando { background: #EEEDFE; color: #3C3489; }
+.rc-rec { color: #534AB7; }
+.rec-hoja.rc-revision { max-height: 88vh; overflow-y: auto; }
+.rc-rev-res { font-size: 14px; }
+.rc-ok-t { color: var(--exito); } .rc-fal-t { color: #C0392B; }
+.rc-bloq { margin: 10px 0; padding: 10px 12px; border-radius: 8px; background: #FBEAE8; color: #7A1F16; font-size: 13px; line-height: 1.5; }
+.rc-bloq small { display: block; margin-top: 4px; color: #7A1F16; }
+.rc-rev-it { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--borde); font-size: 13px; }
+.rc-rev-it small { display: block; color: var(--texto2); margin-top: 2px; }
+.rc-recontar { grid-column: 1 / -1; justify-self: start; border: 1px solid #534AB7; background: #fff; color: #534AB7; border-radius: 8px; padding: 6px 12px; font-weight: 700; cursor: pointer; }
+.rc-rev-ok { margin: 10px 0; font-size: 13px; color: var(--texto2); }
+.rc-rev-ok summary { cursor: pointer; font-weight: 700; color: var(--exito); padding: 6px 0; }
+.rc-conf { margin: 12px 0 4px; font-weight: 700; line-height: 1.4; }
+.rec-validar { display: block; width: 100%; margin: 0 0 12px; padding: 12px 14px; border: 1.5px solid #E5A000; border-radius: 10px; background: #FDF3DC; color: #77520b; font-size: 13px; text-align: left; cursor: pointer; }
+.rec-validar span { float: right; font-weight: 800; color: #005A96; }
+.rec-val { max-height: 88vh; overflow-y: auto; }
+.rec-val-it { padding: 10px 0; border-bottom: 1px solid var(--borde); font-size: 13px; }
+.rec-val-it small { display: block; color: var(--texto2); margin: 2px 0 8px; }
+.rec-val-acc { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rec-val-acc .btn { width: auto; margin: 0; padding: 0 12px; height: 40px; }
+.rec-val-acc input { width: 92px; height: 40px; border: 1px solid var(--borde); border-radius: 8px; padding: 0 8px; font-size: 15px; }
+.rec-peligro-t { color: #C0392B !important; }

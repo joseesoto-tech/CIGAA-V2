@@ -13,7 +13,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.3.3';
+  C.versiones.Recepción = '2.3.6';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -28,6 +28,7 @@
   const TIPO_INICIO = 'RECEPCION_INICIO';
   const TIPO_ANULAR = 'RECEPCION_ANULAR';
   const TIPO_VALIDAR = 'RECEPCION_VALIDAR';
+  const TIPO_REABRIR = 'RECEPCION_REABRIR', TIPO_REVERSAR = 'RECEPCION_REVERSAR';
 
   let datos = null;            // respuesta de recepcionProgramacion (+ recibos por confirmar de este equipo)
   let filtro = '';             // etiqueta activa
@@ -213,8 +214,11 @@
   function pintarLista() {
     const lista = visibles();
     const puede = datos.puedeRecibir;
-    const boton = r => !puede || r.estado === 'RECIBIDO' ? '' :
-      '<button type="button" class="rec-bt" data-recibir="' + esc(r.clave) + '">' + (r.estado === 'RECIBO' ? 'Continuar' : 'Recibir') + '</button>';
+    // 2.2b-2: el líder puede reabrir un recibido o reversar un recibo (abierto o recibido), con motivo.
+    const gestion = r => datos.puedeAnularOtros && (r.idRecibido || (r.recibo && r.recibo.id))
+      ? '<button type="button" class="rec-gestion" data-gestion="' + esc(r.clave) + '">' + (r.estado === 'RECIBIDO' ? 'Reabrir o reversar' : 'Reversar recibo') + '</button>' : '';
+    const boton = r => (!puede || r.estado === 'RECIBIDO' ? '' :
+      '<button type="button" class="rec-bt" data-recibir="' + esc(r.clave) + '">' + (r.estado === 'RECIBO' ? 'Continuar' : 'Recibir') + '</button>') + gestion(r);
     const docs = r => r.remisiones.length + (r.remisiones.length === 1 ? ' remisión' : ' remisiones') + ' · ' + r.documentos.length + (r.documentos.length === 1 ? ' documento' : ' documentos');
     const hoy = r => r.hoy ? '<span class="rec-hoy">HOY</span>' : '';
     const ubic = r => '<span class="rec-chip rec-c-' + r.grupoUbicacion + '">' + esc(r.observacion || NOMBRE_GRUPO[r.grupoUbicacion]) + '</span>';
@@ -264,6 +268,8 @@
   function conectar() {
     raiz.addEventListener('click', e => {
       if (e.target.closest('[data-r="validar"]')) return abrirValidar();
+      const gs = e.target.closest('[data-gestion]');
+      if (gs) return gestionar((datos.remolques || []).find(x => x.clave === gs.dataset.gestion));
       const k = e.target.closest('[data-filtro]');
       if (k) { filtro = filtro === k.dataset.filtro ? '' : k.dataset.filtro; return pintar(el('hora').textContent); }
       const r = e.target.closest('[data-recibir]');
@@ -295,9 +301,13 @@
   async function confirmar(r) {
     if (!r) return;
     const s = C.Sesion.actual;
-    const otro = await otroReciboMio(r);
-    if (otro) return C.mensaje('Tiene un recibo pendiente', 'Tiene pendiente por concluir el recibo del remolque ' + otro.remolque + '. Termínelo o anúlelo antes de iniciar otro.', 'error');
     const abierto = r.estado === 'RECIBO';
+    // 2.3.6 (José, 22-dic): un auxiliar solo INICIA un recibo a la vez, pero puede unirse como colaborador
+    // al recibo que abrió otra persona aunque tenga el suyo abierto.
+    const otro = abierto ? null : await otroReciboMio(r);
+    if (otro) return C.mensaje('Tiene un recibo pendiente', 'Tiene pendiente por concluir el recibo del remolque ' + otro.remolque + '. Termínelo o anúlelo antes de iniciar otro. (Sí puede ayudar en un recibo que ya abrió otra persona.)', 'error');
+    // 2.3.6: temperatura del remolque, obligatoria al iniciar un recibo de FRÍO o MIXTO (queda en Historial_Recepcion).
+    const pideTemp = !abierto && /FRIO|FRÍO|MIXTO/i.test(String(r.tipoAlmacenamiento || ''));
     const esMio = abierto && (r.porConfirmar || (r.recibo && r.recibo.auxiliar === String(s.dni)));
     const puedeAnular = abierto && (esMio || datos.puedeAnularOtros);
     const quien = abierto && r.recibo && r.recibo.auxiliar !== String(s.dni) ? 'Lo inició ' + esc(r.recibo.nombre) + '. ' : '';
@@ -309,6 +319,7 @@
       (abierto ? quien + 'El recibo ya está abierto: se continúa el mismo.' : 'El pedido pasará a «En recibo».') + '</p>' +
       (!abierto && (datos.lideres || []).length ? '<label class="rec-lider">Líder de turno<select data-r="lider"><option value="">Elija su líder de turno</option>' +
         datos.lideres.map(l => '<option value="' + esc(l.dni) + '"' + (l.dni === C.Preferencias.leer('lider_turno', '') ? ' selected' : '') + '>' + esc(l.nombre) + '</option>').join('') + '</select></label>' : '') +
+      (pideTemp ? '<label class="rec-lider">Temperatura del remolque (°C)<input data-r="temp" inputmode="decimal" maxlength="6" placeholder="Ej.: 4,5"></label>' : '') +
       '<button type="button" class="btn" data-r="si">' + (abierto ? 'Continuar recibo' : 'Iniciar recibo') + '</button>' +
       (puedeAnular ? '<button type="button" class="btn sec rec-anular" data-r="anular">Anular inicio</button>' : '') +
       '<button type="button" class="btn sec" data-r="no">Cancelar</button></div>';
@@ -320,9 +331,16 @@
       const sel = capa.querySelector('[data-r="lider"]');
       if (sel && !sel.value) { sel.focus(); return C.toast('Indique quién es su líder de turno.'); }
       const lider = sel ? (datos.lideres || []).find(l => l.dni === sel.value) : null;
+      let temperatura = null;
+      const ti = capa.querySelector('[data-r="temp"]');
+      if (ti) {
+        const v = Number(String(ti.value).trim().replace(',', '.'));
+        if (ti.value.trim() === '' || isNaN(v) || v < -30 || v > 40) { ti.focus(); return C.toast('Escriba la temperatura del remolque en °C (entre -30 y 40).'); }
+        temperatura = Math.round(v * 10) / 10;
+      }
       if (lider) C.Preferencias.guardar('lider_turno', lider.dni);
       cerrar();
-      iniciar(r, lider);
+      iniciar(r, lider, temperatura);
     });
     if (puedeAnular) capa.querySelector('[data-r="anular"]').addEventListener('click', () => { cerrar(); pedirMotivo(r); });
   }
@@ -390,6 +408,46 @@
   }
   C.trasSincronizar[TIPO_VALIDAR] = async () => {};
 
+  // ============================================================
+  // REABRIR / REVERSAR (líder, 2.2b-2). Nada se borra: todo queda en el historial y en la auditoría.
+  // ============================================================
+  function gestionar(r) {
+    if (!r) return;
+    const recibido = r.estado === 'RECIBIDO';
+    const id = recibido ? r.idRecibido : r.recibo && r.recibo.id;
+    const capa = document.createElement('div');
+    capa.className = 'rec-capa';
+    capa.innerHTML = '<div class="rec-hoja" role="dialog" aria-modal="true"><h3>Remolque ' + esc(r.remolque) + ' · ' + (recibido ? 'Recibido' : 'En recibo') + '</h3>' +
+      '<p>' + (recibido ? '<b>Reabrir</b>: vuelve a «En recibo» con todos sus conteos para corregir y finalizar de nuevo (se envía otro correo).<br>' : '') +
+      '<b>Reversar</b>: el recibo queda anulado, sus conteos dejan de contar y Programación vuelve a como estaba. Todo queda en el historial.</p>' +
+      '<textarea data-h="txt" rows="3" maxlength="200" class="rc-txt" placeholder="Motivo (obligatorio)"></textarea>' +
+      (recibido ? '<button type="button" class="btn" data-h="reabrir">Reabrir recibo</button>' : '') +
+      '<button type="button" class="btn sec rec-peligro-t" data-h="reversar">Reversar recibo</button>' +
+      '<button type="button" class="btn sec" data-h="no">Cancelar</button></div>';
+    document.body.appendChild(capa);
+    const txt = capa.querySelector('[data-h="txt"]');
+    txt.focus();
+    capa.addEventListener('click', e => { if (e.target === capa) capa.remove(); });
+    capa.querySelector('[data-h="no"]').addEventListener('click', () => capa.remove());
+    const hacer = async tipo => {
+      const motivo = txt.value.trim();
+      if (motivo.length < 3) { txt.focus(); return C.toast('Escriba el motivo.'); }
+      capa.remove();
+      await C.Pendientes.agregar(tipo, { idRecepcion: id, clave: r.clave, motivo: motivo });
+      C.toast(tipo === TIPO_REABRIR ? 'Reabriendo el recibo…' : 'Reversando el recibo…');
+      C.conGoogle(llamar => traerConPendientes(llamar), { fondo: true, texto: 'Enviando a Google' })
+        .then(res => { if (res && res.t && res.t.avisos.length) C.mensaje('Revise', res.t.avisos.join('\n'), 'error'); else C.toast(tipo === TIPO_REABRIR ? 'Recibo reabierto.' : 'Recibo reversado.'); })
+        .catch(err => { if (err && (err.tipo === 'SESION' || err.tipo === 'CLAVE')) C.manejarError(err); });
+    };
+    if (recibido) capa.querySelector('[data-h="reabrir"]').addEventListener('click', () => hacer(TIPO_REABRIR));
+    capa.querySelector('[data-h="reversar"]').addEventListener('click', () => {
+      if (!confirm('¿Reversar el recibo del remolque ' + r.remolque + '? Sus conteos dejarán de contar.')) return;
+      hacer(TIPO_REVERSAR);
+    });
+  }
+  C.trasSincronizar[TIPO_REABRIR] = async () => {};
+  C.trasSincronizar[TIPO_REVERSAR] = async () => {};
+
   function pedirMotivo(r) {
     const capa = document.createElement('div');
     capa.className = 'rec-capa';
@@ -455,8 +513,8 @@
    * - Celular sin enlace: no se abre nada (no se pierde la pantalla); se confirma en el siguiente viaje
    *   a Google (Actualizar, volver a Programación o Sincronizar).
    */
-  function iniciar(r, lider) {
-    const local = guardarLocal(r, paqueteLocal(r), lider);
+  function iniciar(r, lider, temperatura) {
+    const local = guardarLocal(r, paqueteLocal(r), lider, temperatura);
     local.then(() => C.mostrarVista('recibo')).catch(() => {});   // directo a la pantalla de conteo
     r.estado = 'RECIBO';
     r.porConfirmar = true;
@@ -528,7 +586,7 @@
   }
 
   /** Guarda el recibo en el equipo y deja el registro para Google (uno solo por remolque mientras no se confirme). */
-  async function guardarLocal(r, paquete, lider) {
+  async function guardarLocal(r, paquete, lider, temperatura) {
     const s = C.Sesion.actual;
     // Sin datos por adelantado (p. ej. justo después de instalar): el recibo igual empieza; el paquete
     // se completa solo cuando llegue la siguiente programación.
@@ -553,8 +611,10 @@
       rec.confirmado = false;
       await C.Almacen.guardar('recibos', rec);
       if (lider) rec.lider = lider;
+      if (temperatura !== null && temperatura !== undefined) rec.temperatura = temperatura;
       await C.Almacen.guardar('recibos', rec);
-      await C.Pendientes.agregar(TIPO_INICIO, { clave: r.clave, documentos: r.documentos, remolque: r.remolque, idLocal: rec.id, inicio: new Date().toISOString(), lider: lider || rec.lider || null });
+      await C.Pendientes.agregar(TIPO_INICIO, { clave: r.clave, documentos: r.documentos, remolque: r.remolque, idLocal: rec.id, inicio: new Date().toISOString(), lider: lider || rec.lider || null,
+        temperatura: rec.temperatura !== undefined ? rec.temperatura : null });
     }
     return rec;
   }

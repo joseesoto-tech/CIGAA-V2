@@ -234,3 +234,17 @@
 .rec-av { position: relative; margin: 6px 0 8px; height: 20px; border-radius: 99px; background: #E6F1FB; overflow: hidden; font-size: 11px; font-weight: 700; color: #0C447C; }
 .rec-av i { position: absolute; left: 0; top: 0; bottom: 0; background: #85B7EB; }
 .rec-av span { position: relative; z-index: 1; display: block; line-height: 20px; padding: 0 10px; }
+
+/* 2.3.4: total con este conteo y acumulado; envases en la revisión */
+.rc-total { flex-direction: column; align-items: stretch; gap: 4px; }
+.rc-t1, .rc-t2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.rc-t2 { padding-top: 4px; border-top: 1px dashed rgba(0,0,0,.12); }
+.rc-chip.rc-sin { background: #EFEFEF; color: #444; }
+.rc-env { grid-template-columns: 1fr auto; }
+
+/* 2.2b-2: reabrir o reversar (líder) */
+.rec-gestion { display: block; width: 100%; margin-top: 8px; padding: 8px; border: 1px dashed #C0392B; border-radius: 8px; background: #fff; color: #C0392B; font-weight: 700; font-size: 13px; cursor: pointer; }
+td .rec-gestion { width: auto; display: inline-block; margin: 4px 0 0 6px; padding: 4px 8px; font-size: 12px; }
+
+/* 2.3.6: pasar a otro recibo (colaborador) */
+.rc-cambiar { display: inline-block; margin-top: 6px; padding: 5px 10px; border: 1px solid rgba(255,255,255,.7); border-radius: 99px; background: rgba(255,255,255,.15); color: #fff; font-size: 12px; font-weight: 700; cursor: pointer; }

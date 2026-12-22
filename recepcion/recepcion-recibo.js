@@ -23,7 +23,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.3.3';
+  C.versiones.Recibo = '2.3.6';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS', T_CIERRE = 'RECEPCION_CIERRE';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -44,7 +44,8 @@
 
   const HTML = `
   <div class="rc-cab">
-    <div><span>REMOLQUE</span><b data-r="remolque">—</b><small data-r="docs"></small></div>
+    <div><span>REMOLQUE</span><b data-r="remolque">—</b><small data-r="docs"></small>
+      <button type="button" class="rc-cambiar" data-r="cambiar" hidden></button></div>
     <div class="rc-der"><b data-r="avance">0%</b><small>avance</small></div>
   </div>
   <div class="rc-cuerpo" data-r="cuerpo">
@@ -105,6 +106,27 @@
   function fmt(n) { return Number(n || 0).toLocaleString('es-CO'); }
   function clave(t) { return String(t || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim(); }
 
+  // 2.3.6: colaborador. Si el auxiliar tiene otro recibo abierto en este equipo (el suyo o uno donde ayuda),
+  // puede pasar de uno a otro con un toque. Cada conteo queda en el recibo donde se hizo.
+  let otrosRecibos = [];
+  async function pintarCambiar(s) {
+    const todos = (await C.Almacen.porDni('recibos', s.dni).catch(() => [])) || [];
+    otrosRecibos = todos.filter(x => x.id !== rec.id && !x.anulado && !x.cerrado && x.recepcion && x.recepcion.remolque);
+    const b = el('cambiar');
+    b.hidden = !otrosRecibos.length;
+    if (otrosRecibos.length) b.textContent = '↔ Ir a ' + otrosRecibos.map(x => x.recepcion.remolque).join(', ');
+  }
+  async function cambiarRecibo() {
+    const destino = otrosRecibos[0];
+    if (!destino) return;
+    if (conDatos() && !confirm('Tiene un conteo sin confirmar. ¿Cambiar de recibo de todas formas? (se borra lo escrito)')) return;
+    f = nuevoFormulario(); limpiarFormulario();
+    await C.Almacen.guardar('estado', { clave: 'recibo_activo_' + C.Sesion.actual.dni, id: destino.id });
+    servidor = [];
+    await cargar();
+    C.toast('Ahora cuenta en el remolque ' + destino.recepcion.remolque + '.');
+  }
+
   // ============================================================
   // CARGA
   // ============================================================
@@ -123,6 +145,7 @@
     el('cuerpo').hidden = false;
     el('remolque').textContent = rec.recepcion.remolque || '—';
     el('docs').textContent = (rec.recepcion.documentos || []).length + ' documento(s)';
+    pintarCambiar(s);
     pintarOpciones();
     el('finalizando').hidden = !rec.finalizando;
     pintarEstibas();
@@ -436,22 +459,25 @@
     el('otroFila').hidden = !(num(f.sueltas) > 0);
     const t = total();
     const caja = el('total');
-    let clase = '', nota = '';
-    // El total cambia de color con la novedad del material (lo ya contado + este conteo vs lo esperado).
+    let clase = '', nota = '', acumulado = null;
+    // El estado va pegado al ACUMULADO del material (lo ya contado + este conteo) contra lo esperado.
     if (f.material && !f.sinIdentificar && t > 0) {
       // En un recuento solo cuenta el recuento (nunca la suma con el primer conteo).
       const dos = conteoPara() >= 2;
       const ya = vigentes().filter(c => c.material === f.material && c.id !== f.reemplaza && (Number(c.conteo) >= 2) === dos)
         .reduce((a, c) => a + (Number(c.total) || 0), 0);
       const esp = esperadoDe(f.material), suma = ya + t;
+      acumulado = suma;
       if (suma === esp) { clase = ' ok'; nota = 'Completo'; }
       else if (suma < esp) { clase = ' fal'; nota = 'Faltante'; }
       else { clase = ' sob'; nota = 'Sobrante'; }
     }
     caja.className = 'rc-total' + clase;
-    caja.innerHTML = 'Total: <b>' + fmt(t) + ' unidades</b>' +
-      (f.embalaje && envases() ? ' · envases: <b>' + envases() + ' ' + esc(emb ? emb.dataset.nombre.toLowerCase() : '') + '</b>' : '') +
-      (nota ? '<span class="rc-nov">' + nota + '</span>' : '');
+    // 2.3.4 (José, 22-dic): se ven las dos cifras, este conteo y el acumulado del material.
+    caja.innerHTML = '<span class="rc-t1">Este conteo: <b>' + fmt(t) + ' unidades</b>' +
+      (f.embalaje && envases() ? ' · envases: <b>' + envases() + ' ' + esc(emb ? emb.dataset.nombre.toLowerCase() : '') + '</b>' : '') + '</span>' +
+      (acumulado !== null ? '<span class="rc-t2">' + (conteoPara() >= 2 ? 'Acumulado del recuento' : 'Acumulado del material') + ': <b>' + fmt(acumulado) + ' und</b>' +
+        '<span class="rc-nov">' + nota + '</span></span>' : '');
     guardarBorrador();
   }
 
@@ -865,7 +891,7 @@
     capaRevision = hoja('<div data-h="rev"></div>');
     capaRevision.querySelector('.rec-hoja').classList.add('rc-revision');
     capaRevision.addEventListener('click', e => { if (e.target === capaRevision) capaRevision = null; });
-    pintarRevision();
+    leerEnvasesProgramados().then(() => pintarRevision());
     traerDelServidor();                                     // lo de los otros equipos, por detrás
   }
 
@@ -888,7 +914,40 @@
     // Esperan al líder: sin identificar o sin maestro, sin validar todavía.
     const bloqueos = vigentes().filter(c => c.material === 'SIN IDENTIFICAR' || c.encontrado === false)
       .filter(c => !c.validacionLider || /^PENDIENTE/i.test(c.validacionLider));
-    return { novedades: novedades, completos: completos, bloqueos: bloqueos };
+    return { novedades: novedades, completos: completos, bloqueos: bloqueos, envases: envasesRevision(r) };
+  }
+
+  /**
+   * Envases recibidos por tipo (embalajes + envase extra de las sueltas; con la regla del recuento) contra los de
+   * Programación (las cubetas, cajas y fardos por tipo; las estibas contra el total). Si Programación no trae
+   * envases para el remolque, se muestra solo lo contado («Sin programar»).
+   */
+  const TIPOS_ENVASE = [['grandes', 'Cubeta Grande', /GRANDE/], ['medianas', 'Cubeta Mediana', /MEDIANA/], ['pequenas', 'Cubeta Pequeña', /PEQUE/],
+    ['cajas', 'Cajas', /CAJA/], ['fardos', 'Fardos', /FARDO/]];
+  function envasesRevision(resumenMat) {
+    const rec2 = {};
+    resumenMat.forEach(g => g.capturas.filter(c => (Number(c.conteo) >= 2) === !!g.recontado).forEach(c => {
+      const t = TIPOS_ENVASE.find(x => x[2].test(clave(c.embalaje)));
+      if (!t) return;
+      rec2[t[0]] = (rec2[t[0]] || 0) + (Number(c.embalajes) || 0) + (c.sueltasOtroEmb && Number(c.sueltas) > 0 ? 1 : 0);
+    }));
+    const e = rec.estibas || {};
+    rec2.estibas = Object.keys(e).reduce((a, k) => a + (Number(e[k]) || 0), 0);
+    const esp = envasesProgramados || rec.recepcion.envasesEsperados || {};
+    const programado = ['grandes', 'medianas', 'pequenas', 'cajas', 'fardos', 'estibas'].some(k => Number(esp[k]) > 0);
+    return TIPOS_ENVASE.map(t => [t[0], t[1]]).concat([['estibas', 'Estibas (total)']]).map(t => {
+      const r = rec2[t[0]] || 0, x = Number(esp[t[0]]) || 0;
+      const estado = !programado ? 'SIN' : r === x ? 'OK' : r < x ? 'FALTANTE' : 'SOBRANTE';
+      return { tipo: t[1], recibido: r, estado: estado };
+    }).filter(x => x.recibido > 0 || x.estado !== 'SIN' && x.estado !== 'OK');
+  }
+  let envasesProgramados = null;
+  async function leerEnvasesProgramados() {
+    try {
+      const d = await C.Almacen.leer('estado', 'programacion_' + C.Sesion.actual.contexto.cedi);
+      const g = d && d.datos && (d.datos.remolques || []).find(x => x.clave === rec.recepcion.clave);
+      envasesProgramados = g && g.envases ? g.envases : null;
+    } catch (e) { envasesProgramados = null; }
   }
 
   async function pintarRevision() {
@@ -912,6 +971,10 @@
           '<span class="rc-chip rc-' + e[1] + '">' + e[0] + '</span>' +
           '<button type="button" class="rc-recontar" data-recontar="' + esc(g.material) + '">Recontar</button></div>';
       }).join('') : '<p class="rc-nada">Sin diferencias: todo lo esperado está completo.</p>') +
+      (d.envases.length ? '<h4>Envases</h4>' + d.envases.map(x => {
+        const n = { OK: ['Completo', 'ok'], FALTANTE: ['Faltante', 'fal'], SOBRANTE: ['Sobrante', 'sob'], SIN: ['Sin programar', 'sin'] }[x.estado];
+        return '<div class="rc-rev-it rc-env"><div><b>' + esc(x.tipo) + '</b><small>Recibido: ' + fmt(x.recibido) + '</small></div><span class="rc-chip rc-' + n[1] + '">' + n[0] + '</span></div>';
+      }).join('') : '') +
       (d.completos.length ? '<details class="rc-rev-ok"><summary>Completos (' + d.completos.length + ')</summary>' +
         d.completos.map(g => '<div>' + esc(g.material) + ' · ' + esc(g.descripcion || '') + ' · ' + fmt(g.total) + ' und</div>').join('') + '</details>' : '') +
       (d.novedades.length ? '<label class="rc-check rc-conf"><input type="checkbox" data-h="conf"' + (marcado ? ' checked' : '') + '> Revisé y confirmo las ' + d.novedades.length + ' diferencia(s): los faltantes, lo que no llegó y los sobrantes.</label>' : '') +
@@ -983,7 +1046,7 @@
       if (activo && activo.id === r.id) await C.Almacen.borrar('estado', 'recibo_activo_' + C.Sesion.actual.dni);
       try { localStorage.removeItem(claveBorrador()); } catch (e) { /* sin acción */ }
       const z = res.resumen;
-      C.mensaje('Recibo finalizado', 'Remolque ' + (res.remolque || r.recepcion.remolque) + (z ? ': ' + z.materiales + ' materiales, ' + z.completos + ' completos y ' + z.novedad + ' con novedad.' : '.') + ' Quedó «Recibido» en Programación.');
+      C.mensaje('Recibo finalizado', 'Remolque ' + (res.remolque || r.recepcion.remolque) + (z ? ': ' + z.materiales + ' materiales, ' + z.completos + ' completos y ' + z.novedad + ' con novedad' + (z.exactitud != null ? '. Exactitud del despacho: ' + String(z.exactitud).replace('.', ',') + ' %' : '') + (z.envases ? '. Envases: ' + z.envases : '') + '.' : '.') + (res.correo === 'enviado' ? ' Se envió el correo con el acta.' : res.correo === 'error' ? ' ⚠ El correo no se pudo enviar (quedó registrado).' : '') + ' Quedó «Recibido» en Programación.');
       if (rec === r) { rec = null; servidor = []; }
       if (visible()) C.mostrarVista('programacion');
     } else {
@@ -1062,6 +1125,7 @@
     });
     el('embalajes').addEventListener('click', e => { if (e.target.closest('[data-r="estibas"]') && rec) estibas(); });
     el('terminar').addEventListener('click', () => { if (rec) revision(); });
+    el('cambiar').addEventListener('click', cambiarRecibo);
     el('lista').addEventListener('click', e => {
       const c = e.target.closest('[data-corregir]'), a = e.target.closest('[data-anular]');
       if (c) return corregir(c.dataset.corregir);

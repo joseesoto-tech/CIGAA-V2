@@ -13,7 +13,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.3.2';
+  C.versiones.Recepción = '2.3.3';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -220,17 +220,20 @@
     const ubic = r => '<span class="rec-chip rec-c-' + r.grupoUbicacion + '">' + esc(r.observacion || NOMBRE_GRUPO[r.grupoUbicacion]) + '</span>';
     const est = r => '<span class="rec-est"><span class="rec-chip rec-c-' + r.estado + '">' + NOMBRE_ESTADO[r.estado] + '</span>' +
       (r.porConfirmar ? '<small class="rec-conf">por confirmar</small>' : '') + '</span>';
+    // 2.3.3: avance real por unidades (solo líder y Key User: Google no se lo envía al auxiliar).
+    const avance = r => r.estado === 'RECIBO' && r.recibo && r.recibo.avanceUnidades != null
+      ? '<div class="rec-av"><span>' + String(r.recibo.avanceUnidades).replace('.', ',') + ' % de las unidades</span><i style="width:' + Math.min(100, r.recibo.avanceUnidades) + '%"></i></div>' : '';
     el('filas').innerHTML = lista.map(r => '<tr>' +
       '<td><b>' + esc(r.remolque || 'Sin remolque') + '</b>' + hoy(r) + '<small>' + esc([r.placa, String(r.conductor || '').split('/').pop()].filter(Boolean).join(' · ')) + '</small></td>' +
       '<td><b>' + docs(r) + '</b><small>' + esc(r.remisiones.join(' · ')) + '</small>' + trae(r) + '</td>' +
       '<td>' + esc([r.centro, r.suministrador].filter(Boolean).join(' ')) + '</td>' +
       '<td>' + esc(r.tipoAlmacenamiento) + '</td>' +
       '<td>' + esc(r.llegada) + '</td>' +
-      '<td>' + ubic(r) + '</td><td>' + est(r) + '</td><td style="text-align:right">' + boton(r) + '</td></tr>').join('');
+      '<td>' + ubic(r) + '</td><td>' + est(r) + avance(r) + '</td><td style="text-align:right">' + boton(r) + '</td></tr>').join('');
     el('lista').innerHTML = lista.map(r => '<div class="rec-card">' +
       '<div class="rec-f"><b>Remolque ' + esc(r.remolque || '—') + hoy(r) + '</b>' + (r.estado === 'ESPERA' ? ubic(r) : est(r)) + '</div>' +
       '<div class="rec-det">' + docs(r) + '<br>' + esc([r.suministrador, r.tipoAlmacenamiento, r.llegada ? 'Llegada ' + r.llegada : ''].filter(Boolean).join(' · ')) + '</div>' +
-      trae(r) + boton(r) + '</div>').join('');
+      avance(r) + trae(r) + boton(r) + '</div>').join('');
     if (!lista.length) mostrarVacio(datos.remolques.length ? 'No hay remolques con esos filtros.' : 'No hay pedidos programados.');
     else el('vacio').hidden = true;
   }

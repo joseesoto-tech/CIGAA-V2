@@ -229,3 +229,8 @@
 .rec-val-acc .btn { width: auto; margin: 0; padding: 0 12px; height: 40px; }
 .rec-val-acc input { width: 92px; height: 40px; border: 1px solid var(--borde); border-radius: 8px; padding: 0 8px; font-size: 15px; }
 .rec-peligro-t { color: #C0392B !important; }
+
+/* 2.3.3: avance por unidades (líder y Key User) */
+.rec-av { position: relative; margin: 6px 0 8px; height: 20px; border-radius: 99px; background: #E6F1FB; overflow: hidden; font-size: 11px; font-weight: 700; color: #0C447C; }
+.rec-av i { position: absolute; left: 0; top: 0; bottom: 0; background: #85B7EB; }
+.rec-av span { position: relative; z-index: 1; display: block; line-height: 20px; padding: 0 10px; }

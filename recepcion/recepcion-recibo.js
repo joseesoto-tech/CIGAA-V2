@@ -23,7 +23,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.3.2';
+  C.versiones.Recibo = '2.3.3';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS', T_CIERRE = 'RECEPCION_CIERRE';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -439,7 +439,10 @@
     let clase = '', nota = '';
     // El total cambia de color con la novedad del material (lo ya contado + este conteo vs lo esperado).
     if (f.material && !f.sinIdentificar && t > 0) {
-      const ya = vigentes().filter(c => c.material === f.material && c.id !== f.reemplaza).reduce((a, c) => a + (Number(c.total) || 0), 0);
+      // En un recuento solo cuenta el recuento (nunca la suma con el primer conteo).
+      const dos = conteoPara() >= 2;
+      const ya = vigentes().filter(c => c.material === f.material && c.id !== f.reemplaza && (Number(c.conteo) >= 2) === dos)
+        .reduce((a, c) => a + (Number(c.total) || 0), 0);
       const esp = esperadoDe(f.material), suma = ya + t;
       if (suma === esp) { clase = ' ok'; nota = 'Completo'; }
       else if (suma < esp) { clase = ' fal'; nota = 'Faltante'; }
@@ -933,6 +936,25 @@
     const x = maestroDe(material);
     if (x) elegirMaterial(material, material);
     else { el('material').value = material; elegirPorCodigo(material, false); }
+    // 2.3.3: se conserva lo del último conteo de ese material (fecha, embalaje y Und. x embalaje).
+    // Las cantidades quedan vacías: el recuento es a ciegas, para que sea una verificación de verdad.
+    const ult = vigentes().filter(c => c.material === material).sort((a, b) => String(b.fechaDispositivo || '').localeCompare(String(a.fechaDispositivo || '')))[0];
+    if (ult) {
+      if (ult.vence === 'NA') { f.noAplica = true; el('noAplicaFila').hidden = false; el('noAplica').checked = true; }
+      else if (/^\d{4}-\d{2}-\d{2}$/.test(String(ult.vence))) {
+        const p = String(ult.vence).split('-');
+        f.anio = p[0]; f.mes = String(Number(p[1])); f.dia = String(Number(p[2]));
+        el('anio').value = f.anio; el('mes').value = f.mes; el('dia').value = f.dia;
+      }
+      if (ult.embalaje) {
+        f.embalaje = ult.embalaje;
+        raiz.querySelectorAll('[data-emb]').forEach(b => b.classList.toggle('sel', b.dataset.emb === clave(ult.embalaje) || b.dataset.nombre === ult.embalaje));
+        const sel = raiz.querySelector('[data-emb].sel');
+        if (sel) f.embalaje = sel.dataset.emb;
+      }
+      if (ult.unidadesEmb) { f.unidadesEmb = String(ult.unidadesEmb); el('uEmb').value = f.unidadesEmb; }
+      pintarFecha(); pintarTotal();
+    }
     el('recontando').hidden = false;
     el('recontando').innerHTML = '🔁 <b>Recuento de ' + esc(material) + '</b>: cuente todo el material otra vez. Vale el recuento; el primer conteo queda en el historial.';
     raiz.scrollIntoView({ behavior: 'smooth' });

@@ -23,7 +23,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.3.6';
+  C.versiones.Recibo = '2.3.8';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS', T_CIERRE = 'RECEPCION_CIERRE';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -475,7 +475,7 @@
     caja.className = 'rc-total' + clase;
     // 2.3.4 (José, 22-dic): se ven las dos cifras, este conteo y el acumulado del material.
     caja.innerHTML = '<span class="rc-t1">Este conteo: <b>' + fmt(t) + ' unidades</b>' +
-      (f.embalaje && envases() ? ' · envases: <b>' + envases() + ' ' + esc(emb ? emb.dataset.nombre.toLowerCase() : '') + '</b>' : '') + '</span>' +
+      (f.embalaje && envases() ? ' · embalajes: <b>' + envases() + ' ' + esc(emb ? emb.dataset.nombre.toLowerCase() : '') + '</b>' : '') + '</span>' +
       (acumulado !== null ? '<span class="rc-t2">' + (conteoPara() >= 2 ? 'Acumulado del recuento' : 'Acumulado del material') + ': <b>' + fmt(acumulado) + ' und</b>' +
         '<span class="rc-nov">' + nota + '</span></span>' : '');
     guardarBorrador();
@@ -971,7 +971,7 @@
           '<span class="rc-chip rc-' + e[1] + '">' + e[0] + '</span>' +
           '<button type="button" class="rc-recontar" data-recontar="' + esc(g.material) + '">Recontar</button></div>';
       }).join('') : '<p class="rc-nada">Sin diferencias: todo lo esperado está completo.</p>') +
-      (d.envases.length ? '<h4>Envases</h4>' + d.envases.map(x => {
+      (d.envases.length ? '<h4>Embalajes</h4>' + d.envases.map(x => {
         const n = { OK: ['Completo', 'ok'], FALTANTE: ['Faltante', 'fal'], SOBRANTE: ['Sobrante', 'sob'], SIN: ['Sin programar', 'sin'] }[x.estado];
         return '<div class="rc-rev-it rc-env"><div><b>' + esc(x.tipo) + '</b><small>Recibido: ' + fmt(x.recibido) + '</small></div><span class="rc-chip rc-' + n[1] + '">' + n[0] + '</span></div>';
       }).join('') : '') +
@@ -1046,7 +1046,7 @@
       if (activo && activo.id === r.id) await C.Almacen.borrar('estado', 'recibo_activo_' + C.Sesion.actual.dni);
       try { localStorage.removeItem(claveBorrador()); } catch (e) { /* sin acción */ }
       const z = res.resumen;
-      C.mensaje('Recibo finalizado', 'Remolque ' + (res.remolque || r.recepcion.remolque) + (z ? ': ' + z.materiales + ' materiales, ' + z.completos + ' completos y ' + z.novedad + ' con novedad' + (z.exactitud != null ? '. Exactitud del despacho: ' + String(z.exactitud).replace('.', ',') + ' %' : '') + (z.envases ? '. Envases: ' + z.envases : '') + '.' : '.') + (res.correo === 'enviado' ? ' Se envió el correo con el acta.' : res.correo === 'error' ? ' ⚠ El correo no se pudo enviar (quedó registrado).' : '') + ' Quedó «Recibido» en Programación.');
+      C.mensaje('Recibo finalizado', 'Remolque ' + (res.remolque || r.recepcion.remolque) + (z ? ': ' + z.materiales + ' materiales, ' + z.completos + ' completos y ' + z.novedad + ' con novedad' + (z.exactitud != null ? '. Exactitud del despacho: ' + String(z.exactitud).replace('.', ',') + ' %' : '') + (z.envases ? '. Embalajes: ' + z.envases : '') + '.' : '.') + (res.correo === 'enviado' ? ' Se envió el correo con el acta.' : res.correo === 'error' ? ' ⚠ El correo no se pudo enviar (quedó registrado).' : '') + ' Quedó «Recibido» en Programación.');
       if (rec === r) { rec = null; servidor = []; }
       if (visible()) C.mostrarVista('programacion');
     } else {

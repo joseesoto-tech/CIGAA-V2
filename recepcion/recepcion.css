@@ -248,3 +248,8 @@ td .rec-gestion { width: auto; display: inline-block; margin: 4px 0 0 6px; paddi
 
 /* 2.3.6: pasar a otro recibo (colaborador) */
 .rc-cambiar { display: inline-block; margin-top: 6px; padding: 5px 10px; border: 1px solid rgba(255,255,255,.7); border-radius: 99px; background: rgba(255,255,255,.15); color: #fff; font-size: 12px; font-weight: 700; cursor: pointer; }
+
+/* 2.3.9: lote del producto no esperado */
+.rc-lote{margin-top:10px;background:#FFF8E5;border:1px solid #E5A000;border-radius:8px;padding:8px 10px}
+.rc-lote small{display:block;font-size:12px;font-weight:bold;color:#7A5600;margin-bottom:4px}
+.rc-lote input{width:100%;box-sizing:border-box;font-size:16px;padding:10px;border:1px solid #D0DCE8;border-radius:6px;text-transform:uppercase}

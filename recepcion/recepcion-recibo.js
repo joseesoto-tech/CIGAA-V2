@@ -3,7 +3,7 @@
  * 2.3 (José, 21-dic): sin Ubicación (todo queda en RECIBO; las alertas de fecha siguen) · el ✓ junto a la
  *   cantidad confirma, con «Deshacer» 5 s · la × borra todo (confirma si hay datos) · teclado numérico con
  *   botón ABC · búsqueda por nombre y código, hasta 50 resultados · lector: EAN Alpina (770 2001) a la primera,
- *   otros códigos con doble lectura; código ajeno → no se acepta: asociar a un material (por validar) o
+ *   otros códigos con doble lectura; código ajeno → no se acepta (2.3.10: no se asocia a otro material) o
  *   «Producto sin identificar» · acumulado de embalajes recibidos.
  * --------------------------------------------------------------------------------
  * Pantalla del auxiliar en el celular. Decisiones de José (18-dic, documento «CIGAA 2.2 – Recibo en ciego»):
@@ -23,7 +23,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.3.8';
+  C.versiones.Recibo = '2.3.10';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS', T_CIERRE = 'RECEPCION_CIERRE';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -39,7 +39,7 @@
   function nuevoFormulario() {
     return { material: '', descripcion: '', codigoLeido: '', encontrado: true, esperado: false, almac: '',
       dia: '', mes: '', anio: anioSugerido(), noAplica: false, embalaje: '', unidadesEmb: '', embalajes: '', sueltas: '',
-      sueltasOtroEmb: true, reemplaza: null, conteo: 1, codigoAsociado: false, sinIdentificar: false, ajeno: '', ajenoDigitado: false };
+      sueltasOtroEmb: true, reemplaza: null, conteo: 1, codigoAsociado: false, sinIdentificar: false, ajeno: '', ajenoDigitado: false, lote: '' };
   }
 
   const HTML = `
@@ -70,6 +70,8 @@
         <div><small>AÑO</small><select data-r="anio"></select></div>
       </div>
       <label class="rc-check" data-r="noAplicaFila" hidden><input type="checkbox" data-r="noAplica"> No aplica (este material no lleva fecha)</label>
+      <div class="rc-lote" data-r="loteFila" hidden><small>LOTE · producto no esperado (obligatorio)</small>
+        <input data-r="lote" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" placeholder="Escriba el lote"></div>
       <div data-r="alertaFecha" class="rc-alerta" hidden></div>
     </div>
 
@@ -255,7 +257,7 @@
   function esEanAlpina(c) { return !!materialDeEan(c) && digitoOk(String(c)); }
   /** Código ya asociado a un material: validado por el Key User o asociado en este recibo. */
   function materialAsociado(c) {
-    const v = (rec.codigos || []).find(x => x.c === c) || (rec.codigosLocales || []).find(x => x.c === c);
+    const v = (rec.codigos || []).find(x => x.c === c);       // solo asociaciones ya validadas (2.3.10: no se crean nuevas)
     return v ? v.m : '';
   }
 
@@ -279,7 +281,7 @@
     const tope = lista.slice(0, 50);
     el('resultados').hidden = !tope.length;
     el('cuenta').hidden = !lista.length;
-    el('cuenta').textContent = lista.length + ' resultado(s)' + (lista.length > 50 ? ' · se muestran 50, escriba más para afinar' : '') + (f.ajeno ? ' · toque el material para asociar el código ' + f.ajeno : '');
+    el('cuenta').textContent = lista.length + ' resultado(s)' + (lista.length > 50 ? ' · se muestran 50, escriba más para afinar' : '') + '';
     el('resultados').innerHTML = tope.map(x => '<button type="button" data-mat="' + esc(x.m) + '"><b>' + esc(x.m) + '</b> · ' + esc(x.n) + '</button>').join('');
   }
 
@@ -305,12 +307,12 @@
    *  A. EAN de Alpina → su material; si no está en el maestro se captura igual y se avisa para actualizarlo.
    *  B. Código asociado (validado o en este recibo) → su material.
    *  C. Código de 3 a 6 dígitos: material del maestro, o esperado en el remolque aunque falte en el maestro.
-   *  D. Otro código → NO se acepta: escanear el EAN de la unidad, asociarlo a un material o «sin identificar».
+   *  D. Otro código → NO se acepta: escanear el EAN de la unidad o «sin identificar» con ese código y su lote.
    */
   function elegirPorCodigo(codigo, escaneado) {
     const c = String(codigo).trim();
     const asociado = materialAsociado(c);
-    if (asociado) { elegirMaterial(asociado, c); f.codigoAsociado = !(rec.codigos || []).some(x => x.c === c); return pintarMaterial(); }
+    if (asociado) { elegirMaterial(asociado, c); f.codigoAsociado = false; return pintarMaterial(); }
     const m = esEanAlpina(c) ? materialDeEan(c) : (/^\d{3,6}$/.test(c) ? c.replace(/^0+(?=\d{3})/, '') : '');
     if (m && maestroDe(m)) return elegirMaterial(m, c);
     if (m && (esEanAlpina(c) || esEsperado(m))) {
@@ -333,9 +335,8 @@
     f.material = m; f.codigoLeido = ajeno || leido || m; f.encontrado = !!x; f.descripcion = x ? x.n : '';
     f.esperado = esEsperado(m); f.almac = x ? x.a : ''; f.noAplica = !!(x && x.v === false);
     f.sinIdentificar = false;
-    if (ajeno) {                                             // código ajeno asociado por el auxiliar: por validar
-      f.codigoAsociado = true; f.ajeno = '';
-      rec.codigosLocales = (rec.codigosLocales || []).filter(y => y.c !== ajeno).concat([{ c: ajeno, m: m }]);
+    if (ajeno) {                                             // 2.3.10: elegido por nombre: el código ajeno no se liga
+      f.ajeno = ''; f.codigoLeido = leido || m;
       C.Almacen.guardar('recibos', rec).catch(() => {});
     }
     el('material').value = m;
@@ -357,7 +358,7 @@
 
   /** Producto que nadie identifica: queda como novedad con descripción; el recibo no cierra sin el líder. */
   function sinIdentificar() {
-    const capa = hoja('<h3>Producto sin identificar</h3><p>Describa lo que ve en el empaque (marca, sabor, tamaño). Se registra como novedad, se avisa al líder y el recibo no se cierra hasta que él lo resuelva.</p>' +
+    const capa = hoja('<h3>Producto sin identificar</h3><p>Código del empaque: <b>' + esc(f.ajeno) + '</b>. Describa lo que ve (marca, sabor, tamaño); después escriba el lote. Se registra como novedad con este código, se avisa al líder y el recibo no se cierra hasta que él lo resuelva.</p>' +
       '<textarea data-h="txt" maxlength="120" rows="3" class="rc-txt" placeholder="Ej.: bolsa leche sabor fresa 200 ml"></textarea>' +
       '<button type="button" class="btn" data-h="ok">Registrar sin identificar</button><button type="button" class="btn sec" data-h="no">Volver</button>');
     const txt = capa.querySelector('[data-h="txt"]');
@@ -380,6 +381,8 @@
     card.hidden = !(f.material || f.ajeno);
     el('noAplicaFila').hidden = !(f.noAplica || f.sinIdentificar);
     el('noAplica').checked = f.noAplica;
+    el('loteFila').hidden = !necesitaLote();
+    if (el('lote').value !== (f.lote || '')) el('lote').value = f.lote || '';
     if (f.ajeno) {
       card.className = 'rc-mat mal';
       if (f.ajenoDigitado) {
@@ -387,8 +390,9 @@
           '<span class="rc-acc"><button type="button" data-accion="sinid">Sin identificar</button></span>';
         return guardarBorrador();
       }
-      card.innerHTML = '<b>Código ' + esc(f.ajeno) + ': no es el código de la unidad</b>Escanee el código de barras que empieza por <b class="rc-in">770</b>. Si está seguro de qué producto es:' +
-        '<span class="rc-acc"><button type="button" data-accion="asociar">Buscar y asociar</button><button type="button" data-accion="sinid">Sin identificar</button></span>';
+      // 2.3.10 (José, 23-dic): un código es de un solo producto; no se asocia a otro material.
+      card.innerHTML = '<b>Código ' + esc(f.ajeno) + ': no está en el maestro</b>Escanee el código de barras de la unidad (empieza por <b class="rc-in">770</b>). Si el producto no tiene otro código, regístrelo como sin identificar con este código y su lote:' +
+        '<span class="rc-acc"><button type="button" data-accion="sinid">Sin identificar</button></span>';
       return guardarBorrador();
     }
     if (!f.material) return guardarBorrador();
@@ -499,7 +503,7 @@
     if (g.material && !g.sinIdentificar) { elegirMaterial(g.material, g.codigoLeido); if (g.encontrado === false) { f.material = g.material; f.descripcion = g.descripcion; f.encontrado = false; } }
     Object.assign(f, { dia: g.dia, mes: g.mes, anio: g.anio, noAplica: g.noAplica, embalaje: g.embalaje, unidadesEmb: g.unidadesEmb,
       embalajes: g.embalajes, sueltas: g.sueltas, sueltasOtroEmb: g.sueltasOtroEmb, reemplaza: g.reemplaza, conteo: g.conteo,
-      codigoAsociado: !!g.codigoAsociado, sinIdentificar: !!g.sinIdentificar, ajeno: g.ajeno || '' });
+      codigoAsociado: !!g.codigoAsociado, sinIdentificar: !!g.sinIdentificar, ajeno: g.ajeno || '', lote: g.lote || '' });
     if (g.sinIdentificar) Object.assign(f, { material: g.material, descripcion: g.descripcion, codigoLeido: g.codigoLeido, encontrado: false });
     pintarMaterial();
     el('dia').value = f.dia || ''; el('mes').value = f.mes || ''; el('anio').value = f.anio || '';
@@ -515,14 +519,19 @@
   // ============================================================
   // CONFIRMAR
   // ============================================================
+  /** 2.3.9 (José, 23-dic): el producto que no viene en los documentos del remolque lleva lote (no el sin identificar). */
+  function necesitaLote() { return !!f.material && !f.ajeno && (f.sinIdentificar || !esEsperado(f.material)); }
+
   function validar() {
-    if (f.ajeno) return 'El código ' + f.ajeno + ' no es de la unidad: escanee el EAN 770…, asócielo a un material o márquelo sin identificar.';
+    if (f.ajeno) return 'El código ' + f.ajeno + ' no está en el maestro: escanee el EAN 770… o márquelo sin identificar.';
+    if (f.sinIdentificar && !f.codigoLeido) return 'El producto sin identificar debe tener el código que trae el empaque.';
     if (!f.material) return 'Indique el material (escanee, digite el código o búsquelo por nombre).';
     if (!f.noAplica && !(f.sinIdentificar && !f.dia && !f.mes)) {
       const d = diasDeVida();
       if (d === null) return 'Indique la fecha de vencimiento (o «No aplica» si el material no lleva fecha).';
       if (isNaN(d)) return 'La fecha de vencimiento no existe. Revísela.';
     }
+    if (necesitaLote() && !String(f.lote || '').trim()) return f.sinIdentificar ? 'Producto sin identificar: escriba el lote.' : 'Este material no viene en el remolque: escriba el lote.';
     if (num(f.embalajes) > 0 && !f.embalaje) return 'Elija el tipo de embalaje.';
     if (num(f.embalajes) > 0 && !num(f.unidadesEmb)) return 'Indique las unidades por embalaje.';
     if (!(total() > 0)) return 'La cantidad recibida debe ser mayor que cero.';
@@ -565,6 +574,7 @@
       sueltas: num(f.sueltas), sueltasOtroEmb: !!f.sueltasOtroEmb && num(f.sueltas) > 0, total: total(), envases: envases(),
       ubicacion: 'RECIBO', conteo: conteoPara(), reemplaza: f.reemplaza || null,
       codigoAsociado: !!f.codigoAsociado, sinIdentificar: !!f.sinIdentificar,
+      lote: necesitaLote() ? String(f.lote || '').trim().toUpperCase() : '',
       dni: s.dni, nombre: s.contexto.nombre, fechaDispositivo: new Date().toISOString(), enviada: false
     };
     // Corrección: el conteo anterior deja de contar (queda en la historia).
@@ -666,6 +676,7 @@
     el('otroEmb').checked = true;
     el('noAplica').checked = false;
     el('noAplicaFila').hidden = true;
+    el('lote').value = ''; el('loteFila').hidden = true;
     el('matcard').hidden = true;
     el('resultados').hidden = true;
     el('cuenta').hidden = true;
@@ -690,10 +701,16 @@
     return todos.filter(c => !c.anulada && !c.reemplazada && !reemplazados[c.id] && !c.rechazada);
   }
 
+  /** 2.3.10 (José, 23-dic): el sin identificar solo se acumula con el mismo código y el mismo lote. */
+  function claveGrupo(c) {
+    return c.material === 'SIN IDENTIFICAR' ? 'SIN IDENTIFICAR · ' + (c.codigoLeido || '¿?') + ' · Lote ' + (c.lote || '¿?') : c.material;
+  }
+
   function resumen() {
     const grupos = {};
     vigentes().forEach(c => {
-      const g = grupos[c.material] = grupos[c.material] || { material: c.material, descripcion: c.descripcion, total: 0, c1: 0, c2: 0, recontado: false, capturas: [], encontrado: c.encontrado !== false };
+      const k = claveGrupo(c);
+      const g = grupos[k] = grupos[k] || { material: c.material, clave: k, descripcion: c.descripcion, total: 0, c1: 0, c2: 0, recontado: false, capturas: [], encontrado: c.encontrado !== false };
       if (Number(c.conteo) >= 2) { g.c2 += Number(c.total) || 0; g.recontado = true; } else g.c1 += Number(c.total) || 0;
       g.capturas.push(c);
     });
@@ -740,9 +757,9 @@
     const puedeOtros = !!(rec.puedeAnularOtros);
     el('lista').innerHTML = g.length ? g.map(x => {
       const e = NOM[x.estado];
-      const abierto = abiertos[x.material];
-      return '<div class="rc-item' + (abierto ? ' abierto' : '') + '" data-grupo="' + esc(x.material) + '">' +
-        '<div class="rc-fila"><b>' + esc(x.material) + ' · ' + esc(x.descripcion || '') + '</b><span class="rc-chip rc-' + e[1] + '">' + e[0] + '</span></div>' +
+      const abierto = abiertos[x.clave];
+      return '<div class="rc-item' + (abierto ? ' abierto' : '') + '" data-grupo="' + esc(x.clave) + '">' +
+        '<div class="rc-fila"><b>' + esc(x.clave) + ' · ' + esc(x.descripcion || '') + '</b><span class="rc-chip rc-' + e[1] + '">' + e[0] + '</span></div>' +
         '<small>' + fmt(x.total) + ' und' + (x.recontado ? ' (recuento; el primer conteo fue ' + fmt(x.c1) + ')' : ' en ' + x.capturas.length + ' conteo(s)') + (x.encontrado ? '' : ' · ⚠ ' + (x.material === 'SIN IDENTIFICAR' ? 'novedad para el líder' : 'no está en el maestro')) + '</small>' +
         (abierto ? x.capturas.map(c => '<div class="rc-cap">' +
           (Number(c.conteo) >= 2 ? '<b class="rc-rec">Recuento</b> · ' : '') + esc(c.embalaje || 'Sueltas') + ' · ' + (c.embalajes ? c.embalajes + ' × ' + c.unidadesEmb + (c.sueltas ? ' + ' + c.sueltas : '') : c.sueltas) + ' = <b>' + fmt(c.total) + '</b>' +
@@ -765,11 +782,12 @@
     if (!c) return;
     f = nuevoFormulario();
     f.reemplaza = c.id;
-    if (c.material === 'SIN IDENTIFICAR') { Object.assign(f, { sinIdentificar: true, material: c.material, descripcion: c.descripcion, codigoLeido: c.codigoLeido || '', encontrado: false }); pintarMaterial(); }
+    if (c.material === 'SIN IDENTIFICAR') { Object.assign(f, { sinIdentificar: true, material: c.material, descripcion: c.descripcion, codigoLeido: c.codigoLeido || '', encontrado: false, lote: c.lote || '' }); pintarMaterial(); }
     else {
       elegirMaterial(c.material, c.codigoLeido);
       if (!f.encontrado) { f.material = c.material; f.descripcion = c.descripcion; f.encontrado = false; pintarMaterial(); }
     }
+    f.lote = c.lote || ''; pintarMaterial();
     if (c.vence === 'NA') { f.noAplica = true; el('noAplica').checked = true; el('noAplicaFila').hidden = false; }
     else if (c.vence) { const p = String(c.vence).split('-'); f.anio = p[0]; f.mes = String(Number(p[1])); f.dia = String(Number(p[2])); el('anio').value = f.anio; el('mes').value = f.mes; el('dia').value = f.dia; }
     const b = Array.from(raiz.querySelectorAll('[data-emb]')).find(x => x.dataset.nombre === c.embalaje);
@@ -962,7 +980,7 @@
       '<p class="rc-rev-res"><b class="rc-ok-t">' + d.completos.length + ' completo(s)</b> · <b class="rc-fal-t">' + d.novedades.length + ' con diferencia</b>' +
       (porEnviar ? ' · <b>' + porEnviar + ' por enviar</b>' : '') + '</p>' +
       (d.bloqueos.length ? '<div class="rc-bloq"><b>⛔ Esperando validación del líder (' + d.bloqueos.length + ')</b>' +
-        d.bloqueos.map(c => '<div>' + esc(c.material === 'SIN IDENTIFICAR' ? 'Sin identificar: ' + (c.descripcion || '') : c.material + ' (sin maestro)') + ' · ' + fmt(c.total) + ' und</div>').join('') +
+        d.bloqueos.map(c => '<div>' + esc(c.material === 'SIN IDENTIFICAR' ? 'Sin identificar: ' + (c.descripcion || '') + ' · código ' + (c.codigoLeido || '') + ' · lote ' + (c.lote || '') : c.material + ' (sin maestro)') + ' · ' + fmt(c.total) + ' und</div>').join('') +
         '<small>El líder lo resuelve desde su CIGAA (Programación › Por validar). Esta pantalla se actualiza sola.</small></div>' : '') +
       (d.novedades.length ? '<h4>Diferencias</h4>' + d.novedades.map(g => {
         const e = NOM[g.estado] || NOM.FALTANTE;
@@ -1003,6 +1021,7 @@
     // Las cantidades quedan vacías: el recuento es a ciegas, para que sea una verificación de verdad.
     const ult = vigentes().filter(c => c.material === material).sort((a, b) => String(b.fechaDispositivo || '').localeCompare(String(a.fechaDispositivo || '')))[0];
     if (ult) {
+      if (ult.lote) { f.lote = ult.lote; pintarMaterial(); }
       if (ult.vence === 'NA') { f.noAplica = true; el('noAplicaFila').hidden = false; el('noAplica').checked = true; }
       else if (/^\d{4}-\d{2}-\d{2}$/.test(String(ult.vence))) {
         const p = String(ult.vence).split('-');
@@ -1093,10 +1112,6 @@
       const b = e.target.closest('[data-accion]');
       if (!b) return;
       if (b.dataset.accion === 'sinid') return sinIdentificar();
-      el('material').value = '';
-      el('material').setAttribute('inputmode', 'text'); el('abc').textContent = '123';
-      el('material').placeholder = 'Nombre del producto para asociar ' + f.ajeno;
-      el('material').blur(); setTimeout(() => el('material').focus(), 30);
     });
     el('camara').addEventListener('click', escanear);
     el('resultados').addEventListener('click', e => { const b = e.target.closest('[data-mat]'); if (b) elegirMaterial(b.dataset.mat); });
@@ -1115,6 +1130,7 @@
     ['dia', 'mes', 'anio'].forEach(k => el(k).addEventListener('change', () => guardarBorrador()));
     el('uEmb').addEventListener('input', () => { f.unidadesEmb = el('uEmb').value; pintarTotal(); });
     el('sueltas').addEventListener('input', () => { f.sueltas = el('sueltas').value; pintarTotal(); });
+    el('lote').addEventListener('input', () => { f.lote = el('lote').value; guardarBorrador(); });
     el('otroEmb').addEventListener('change', () => { f.sueltasOtroEmb = el('otroEmb').checked; pintarTotal(); });
     el('confirmar').addEventListener('click', confirmar);
     // La × borra todo lo que hay en pantalla; si hay datos además del material, lo confirma.

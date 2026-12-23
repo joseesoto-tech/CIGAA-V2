@@ -13,7 +13,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.3.6';
+  C.versiones.Recepción = '2.3.10';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -370,10 +370,10 @@
         return '<div class="rec-val-it" data-cap="' + esc(x.idCaptura) + '">' +
           '<b>' + (sinId ? 'Sin identificar: ' + esc(x.descripcion) : esc(x.material) + ' · no está en el maestro') + '</b>' +
           '<small>Remolque ' + esc(x.remolque) + ' · ' + esc(x.total) + ' und' + (x.embalaje ? ' en ' + esc(x.embalaje) : '') +
-          (x.codigo ? ' · código ' + esc(x.codigo) : '') + ' · contó ' + esc(x.nombre) + '</small>' +
+          (x.codigo ? ' · código ' + esc(x.codigo) : '') + (x.lote ? ' · lote ' + esc(x.lote) : '') + ' · contó ' + esc(x.nombre) + '</small>' +
+          // 2.3.10 (José, 23-dic): lo que no está en el maestro no se asigna a otro material; se valida como novedad o se rechaza.
           '<div class="rec-val-acc">' +
-          (sinId ? '' : '<button type="button" class="btn" data-dec="VALIDAR">Validar</button>') +
-          '<input data-mat inputmode="numeric" placeholder="Material" maxlength="8"><button type="button" class="btn sec" data-dec="ASIGNAR">Asignar</button>' +
+          '<button type="button" class="btn" data-dec="VALIDAR">' + (sinId ? 'Validar novedad' : 'Validar') + '</button>' +
           '<button type="button" class="btn sec rec-peligro-t" data-dec="RECHAZAR">Rechazar</button></div></div>';
       }).join('') : '<p class="rec-nada">No hay conteos por validar.</p>') +
       '<button type="button" class="btn sec" data-r="cerrarVal">Cerrar</button>';

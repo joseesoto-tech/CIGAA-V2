@@ -23,7 +23,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.3.10';
+  C.versiones.Recibo = '2.3.11';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS', T_CIERRE = 'RECEPCION_CIERRE';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -1065,7 +1065,7 @@
       if (activo && activo.id === r.id) await C.Almacen.borrar('estado', 'recibo_activo_' + C.Sesion.actual.dni);
       try { localStorage.removeItem(claveBorrador()); } catch (e) { /* sin acción */ }
       const z = res.resumen;
-      C.mensaje('Recibo finalizado', 'Remolque ' + (res.remolque || r.recepcion.remolque) + (z ? ': ' + z.materiales + ' materiales, ' + z.completos + ' completos y ' + z.novedad + ' con novedad' + (z.exactitud != null ? '. Exactitud del despacho: ' + String(z.exactitud).replace('.', ',') + ' %' : '') + (z.envases ? '. Embalajes: ' + z.envases : '') + '.' : '.') + (res.correo === 'enviado' ? ' Se envió el correo con el acta.' : res.correo === 'error' ? ' ⚠ El correo no se pudo enviar (quedó registrado).' : '') + ' Quedó «Recibido» en Programación.');
+      C.mensaje('Recibo finalizado', 'Remolque ' + (res.remolque || r.recepcion.remolque) + (z ? ': ' + z.materiales + ' referencias esperadas, ' + z.completos + ' exactas y ' + z.novedad + ' con novedad' + (z.exactitud != null ? '. Exactitud de la remisión: ' + String(z.exactitud).replace('.', ',') + ' %' : '') + (z.envases ? '. Embalajes: ' + z.envases : '') + '.' : '.') + (res.correo === 'enviado' ? ' Se envió el correo con el acta.' : res.correo === 'error' ? ' ⚠ El correo no se pudo enviar (quedó registrado).' : '') + ' Quedó «Recibido» en Programación.');
       if (rec === r) { rec = null; servidor = []; }
       if (visible()) C.mostrarVista('programacion');
     } else {

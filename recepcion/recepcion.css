@@ -253,3 +253,7 @@ td .rec-gestion { width: auto; display: inline-block; margin: 4px 0 0 6px; paddi
 .rc-lote{margin-top:10px;background:#FFF8E5;border:1px solid #E5A000;border-radius:8px;padding:8px 10px}
 .rc-lote small{display:block;font-size:12px;font-weight:bold;color:#7A5600;margin-bottom:4px}
 .rc-lote input{width:100%;box-sizing:border-box;font-size:16px;padding:10px;border:1px solid #D0DCE8;border-radius:6px;text-transform:uppercase}
+
+/* 2.3.12: tarjetas por línea (remolque + remisión + documento) */
+.rec-entrega{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:10px;background:#E8F1FA;color:#005A96;font-size:11px;font-weight:bold}
+.rec-aviso-l{margin:6px 0;padding:6px 8px;border-radius:6px;background:#FFF8E5;border:1px solid #E5A000;color:#7A5600;font-size:12px}

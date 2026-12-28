@@ -23,7 +23,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.3.11';
+  C.versiones.Recibo = '2.3.12';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS', T_CIERRE = 'RECEPCION_CIERRE';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -177,7 +177,7 @@
     const s = C.Sesion.actual;
     if (trayendo) return;
     trayendo = true;
-    C.conGoogle(llamar => llamar('recepcionCapturas', s.token, rec.recepcion.documentos), { fondo: true, texto: 'Trayendo los conteos del remolque' })
+    C.conGoogle(llamar => llamar('recepcionCapturas', s.token, rec.recepcion.documentos, rec.idServidor || ''), { fondo: true, texto: 'Trayendo los conteos del remolque' })
       .then(r => aplicarServidor(r))
       .catch(() => {})
       .finally(() => { trayendo = false; });
@@ -209,6 +209,10 @@
     rec.capturas = (rec.capturas || []).filter(c => !c.enviada || enCola[c.id] || (!enGoogle[c.id] && (c.anulada || c.reemplazada)));
     // Estibas: las de Google, salvo que este equipo tenga unas por enviar.
     if (r.estibas && !pendientes.some(p => p.tipo === T_ESTIBAS)) rec.estibas = r.estibas;
+    // 2.3.12: si al recibo se le sumaron líneas (otra remisión del mismo remolque), llega lo esperado actualizado.
+    if (Array.isArray(r.esperados) && r.esperados.length) rec.esperados = r.esperados.map(e => ({ d: e[0], m: e[1], n: e[2], c: e[3], u: e[4] }));
+    if (Array.isArray(r.documentos) && r.documentos.length) rec.recepcion.documentos = r.documentos;
+    if (r.idRecepcion && !rec.idServidor) rec.idServidor = r.idRecepcion;
     await C.Almacen.guardar('recibos', rec);
     if (visible()) { pintarEstibas(); pintarTodo(); if (capaRevision) pintarRevision(); }
   }
@@ -382,6 +386,7 @@
     el('noAplicaFila').hidden = !(f.noAplica || f.sinIdentificar);
     el('noAplica').checked = f.noAplica;
     el('loteFila').hidden = !necesitaLote();
+    el('loteFila').querySelector('small').textContent = f.sinIdentificar ? 'LOTE · producto sin identificar (obligatorio)' : 'LOTE · producto no esperado (obligatorio)';
     if (el('lote').value !== (f.lote || '')) el('lote').value = f.lote || '';
     if (f.ajeno) {
       card.className = 'rc-mat mal';
@@ -566,6 +571,7 @@
     const emb = raiz.querySelector('[data-emb="' + f.embalaje + '"]');
     const cap = {
       id: crypto.randomUUID(), clave: rec.recepcion.clave, documentos: rec.recepcion.documentos, remolque: rec.recepcion.remolque,
+      idRecepcion: rec.idServidor || '',          // 2.3.12: Google ubica el recibo por su ID (un documento puede ir en varios remolques)
       material: f.material, descripcion: f.descripcion, codigoLeido: f.codigoLeido, encontrado: f.encontrado,
       vence: f.noAplica || (f.sinIdentificar && !f.dia) ? 'NA' : f.anio + '-' + String(f.mes).padStart(2, '0') + '-' + String(f.dia).padStart(2, '0'),
       dias: f.noAplica ? null : d,
@@ -619,12 +625,12 @@
     let restituir = null;
     if (!pend) {
       // Ya viajó a Google: se anula (queda en el historial como «Deshecho por el auxiliar»).
-      await C.Pendientes.agregar(T_ANULAR, { id: cap.id, documentos: rec.recepcion.documentos, motivo: 'Deshecho por el auxiliar' });
+      await C.Pendientes.agregar(T_ANULAR, { id: cap.id, documentos: rec.recepcion.documentos, idRecepcion: rec.idServidor || '', motivo: 'Deshecho por el auxiliar' });
       // Si era una corrección, Google ya dejó el conteo anterior en Vigente = NO: se vuelve a registrar igual.
       if (cap.reemplaza) {
         const viejo = (rec.capturas || []).concat(servidor).find(x => x.id === cap.reemplaza);
         if (viejo) {
-          restituir = Object.assign({}, viejo, { id: crypto.randomUUID(), reemplaza: null, clave: rec.recepcion.clave, documentos: rec.recepcion.documentos, remolque: rec.recepcion.remolque, reemplazada: undefined, anulada: false, enviada: false, fechaDispositivo: new Date().toISOString() });
+          restituir = Object.assign({}, viejo, { id: crypto.randomUUID(), reemplaza: null, clave: rec.recepcion.clave, documentos: rec.recepcion.documentos, idRecepcion: rec.idServidor || '', remolque: rec.recepcion.remolque, reemplazada: undefined, anulada: false, enviada: false, fechaDispositivo: new Date().toISOString() });
           viejo.anulada = true;
         }
       }
@@ -812,7 +818,7 @@
       servidor.forEach(x => { if (x.id === id) x.anulada = true; });
       await C.Almacen.guardar('recibos', rec);
       if (pend) await C.Almacen.borrar('pendientes', pend.id);      // nunca llegó a Google: basta con quitarlo
-      else await C.Pendientes.agregar(T_ANULAR, { id: id, documentos: rec.recepcion.documentos, motivo: 'Anulado por el auxiliar' });
+      else await C.Pendientes.agregar(T_ANULAR, { id: id, documentos: rec.recepcion.documentos, idRecepcion: rec.idServidor || '', motivo: 'Anulado por el auxiliar' });
       C.Interfaz.pintarPendientes();
       pintarTodo();
       enviar();
@@ -839,7 +845,7 @@
       await C.Almacen.guardar('recibos', rec);
       pintarEstibas();
       pintarAcumulado();
-      await C.Pendientes.agregar(T_ESTIBAS, { documentos: rec.recepcion.documentos, estibas: est });
+      await C.Pendientes.agregar(T_ESTIBAS, { documentos: rec.recepcion.documentos, idRecepcion: rec.idServidor || '', estibas: est });
       capa.remove();
       C.toast('Estibas guardadas.');
       enviar();
@@ -1046,7 +1052,7 @@
     capaRevision.remove(); capaRevision = null;
     rec.finalizando = true;
     await C.Almacen.guardar('recibos', rec);
-    await C.Pendientes.agregar(T_CIERRE, { clave: rec.recepcion.clave, documentos: rec.recepcion.documentos, remolque: rec.recepcion.remolque, confirmado: true });
+    await C.Pendientes.agregar(T_CIERRE, { clave: rec.recepcion.clave, documentos: rec.recepcion.documentos, idRecepcion: rec.idServidor || '', remolque: rec.recepcion.remolque, confirmado: true });
     C.Interfaz.pintarPendientes();
     el('finalizando').hidden = false;
     C.toast(navigator.onLine ? 'Finalizando el recibo…' : 'Sin señal: el recibo se finaliza apenas vuelva la conexión.');

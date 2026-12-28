@@ -13,7 +13,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.3.10';
+  C.versiones.Recepción = '2.3.12';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -220,7 +220,9 @@
     const boton = r => (!puede || r.estado === 'RECIBIDO' ? '' :
       '<button type="button" class="rec-bt" data-recibir="' + esc(r.clave) + '">' + (r.estado === 'RECIBO' ? 'Continuar' : 'Recibir') + '</button>') + gestion(r);
     const docs = r => r.remisiones.length + (r.remisiones.length === 1 ? ' remisión' : ' remisiones') + ' · ' + r.documentos.length + (r.documentos.length === 1 ? ' documento' : ' documentos');
-    const hoy = r => r.hoy ? '<span class="rec-hoy">HOY</span>' : '';
+    const hoy = r => (r.entrega > 1 ? '<span class="rec-entrega">' + r.entrega + '.ª entrega</span>' : '') + (r.hoy ? '<span class="rec-hoy">HOY</span>' : '');
+    // 2.3.12: aviso de la tarjeta (líneas copiadas que decían «Recibido», documentos ya recibidos en otro remolque).
+    const aviso = r => r.aviso ? '<div class="rec-aviso-l">⚠ ' + esc(r.aviso) + '</div>' : '';
     const ubic = r => '<span class="rec-chip rec-c-' + r.grupoUbicacion + '">' + esc(r.observacion || NOMBRE_GRUPO[r.grupoUbicacion]) + '</span>';
     const est = r => '<span class="rec-est"><span class="rec-chip rec-c-' + r.estado + '">' + NOMBRE_ESTADO[r.estado] + '</span>' +
       (r.porConfirmar ? '<small class="rec-conf">por confirmar</small>' : '') + '</span>';
@@ -229,7 +231,7 @@
       ? '<div class="rec-av"><span>' + String(r.recibo.avanceUnidades).replace('.', ',') + ' % de las unidades</span><i style="width:' + Math.min(100, r.recibo.avanceUnidades) + '%"></i></div>' : '';
     el('filas').innerHTML = lista.map(r => '<tr>' +
       '<td><b>' + esc(r.remolque || 'Sin remolque') + '</b>' + hoy(r) + '<small>' + esc([r.placa, String(r.conductor || '').split('/').pop()].filter(Boolean).join(' · ')) + '</small></td>' +
-      '<td><b>' + docs(r) + '</b><small>' + esc(r.remisiones.join(' · ')) + '</small>' + trae(r) + '</td>' +
+      '<td><b>' + docs(r) + '</b><small>' + esc(r.remisiones.join(' · ')) + '</small>' + trae(r) + aviso(r) + '</td>' +
       '<td>' + esc([r.centro, r.suministrador].filter(Boolean).join(' ')) + '</td>' +
       '<td>' + esc(r.tipoAlmacenamiento) + '</td>' +
       '<td>' + esc(r.llegada) + '</td>' +
@@ -237,7 +239,7 @@
     el('lista').innerHTML = lista.map(r => '<div class="rec-card">' +
       '<div class="rec-f"><b>Remolque ' + esc(r.remolque || '—') + hoy(r) + '</b>' + (r.estado === 'ESPERA' ? ubic(r) : est(r)) + '</div>' +
       '<div class="rec-det">' + docs(r) + '<br>' + esc([r.suministrador, r.tipoAlmacenamiento, r.llegada ? 'Llegada ' + r.llegada : ''].filter(Boolean).join(' · ')) + '</div>' +
-      avance(r) + trae(r) + boton(r) + '</div>').join('');
+      avance(r) + trae(r) + aviso(r) + boton(r) + '</div>').join('');
     if (!lista.length) mostrarVacio(datos.remolques.length ? 'No hay remolques con esos filtros.' : 'No hay pedidos programados.');
     else el('vacio').hidden = true;
   }
@@ -571,6 +573,7 @@
     if (!base || !datos || !datos.esperados) return null;
     const esperados = [];
     for (const d of r.documentos) {
+      if ((r.consumidos || []).indexOf(d) !== -1) continue;   // 2.3.12: ya recibido en otro remolque: aquí no se espera
       const lista = datos.esperados[d];
       if (!lista || !lista.length) return null;
       lista.forEach(e => esperados.push({ d: d, m: e[0], n: e[1], c: e[2], u: e[3] }));

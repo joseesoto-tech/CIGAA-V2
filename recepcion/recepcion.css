@@ -257,3 +257,48 @@ td .rec-gestion { width: auto; display: inline-block; margin: 4px 0 0 6px; paddi
 /* 2.3.12: tarjetas por línea (remolque + remisión + documento) */
 .rec-entrega{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:10px;background:#E8F1FA;color:#005A96;font-size:11px;font-weight:bold}
 .rec-aviso-l{margin:6px 0;padding:6px 8px;border-radius:6px;background:#FFF8E5;border:1px solid #E5A000;color:#7A5600;font-size:12px}
+
+/* ===== 2.3.13 (José, 28-dic): conteo más claro sin agregar ruido ===== */
+/* Embalajes con figura y la palabra que los diferencia en grande */
+.rc-opc button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 76px; padding: 6px 4px; border-width: 2px; }
+.rc-opc button .rc-ico { width: 30px; height: 23px; color: var(--azul); margin-bottom: 2px; }
+.rc-opc button .rc-e1 { font-size: 10px; letter-spacing: .6px; color: var(--texto2); font-weight: 700; line-height: 1.1; }
+.rc-opc button .rc-e2 { font-size: 14.5px; font-weight: 800; color: var(--texto); line-height: 1.1; }
+.rc-opc button small { font-size: 10.5px; color: var(--texto2); font-weight: 600; }
+.rc-opc button[data-emb].sel::before { content: none; }
+.rc-opc button.sel { box-shadow: 0 0 0 3px #BFD9EE !important; }
+.rc-opc button.sel .rc-ico, .rc-opc button.sel .rc-e1, .rc-opc button.sel .rc-e2 { color: #fff; }
+/* La casilla de cantidad dice qué embalaje se cuenta */
+.rc-cant small.rc-lbl-sel { color: var(--azul); font-weight: 800; }
+/* El estado del conteo va arriba de las casillas: el teclado ya no lo tapa */
+.rc-sec > .rc-total { margin: 0 0 8px; }
+/* Calculadora */
+.rc-et .rc-calc { margin-left: auto; border: 1px solid var(--borde); background: #fff; border-radius: 8px; padding: 0 10px; font-size: 18px; line-height: 30px; cursor: pointer; }
+.rc-et { display: flex; align-items: center; gap: 6px; }
+.rc-calc-para { font-size: 13px; color: var(--azul); font-weight: 700; }
+.rc-calc-pant { background: #F3F6F9; border: 1px solid var(--borde); border-radius: 10px; padding: 10px 14px; text-align: right; margin-bottom: 10px; min-height: 64px; }
+.rc-calc-pant div { font-size: 26px; font-weight: 800; color: var(--texto); word-break: break-all; }
+.rc-calc-pant b { display: block; font-size: 16px; color: var(--azul-o); min-height: 20px; }
+.rc-calc-tec { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+.rc-calc-tec button { height: 58px; border: 1px solid var(--borde); border-radius: 10px; background: #fff; font-size: 24px; font-weight: 700; color: var(--texto); }
+.rc-calc-tec button.op { background: #E8F1FA; color: var(--azul-o); }
+.rc-calc-tec button.bo { background: #F3F6F9; color: var(--texto2); font-size: 20px; }
+/* Lista de lo contado: franja de color y etiqueta fuerte */
+.rc-item { border-left: 6px solid var(--borde); }
+.rc-item.k-ok { border-left-color: var(--exito); background: #F3FAF6; }
+.rc-item.k-fal { border-left-color: #C0392B; background: #FDF5F4; }
+.rc-item.k-sob { border-left-color: #E07B12; background: #FEF8F2; }
+.rc-item .rc-chip { font-size: 12.5px; padding: 5px 10px; text-transform: uppercase; letter-spacing: .3px; color: #fff; }
+.rc-item.k-ok .rc-chip { background: var(--exito); }
+.rc-item.k-fal .rc-chip { background: #C0392B; }
+.rc-item.k-sob .rc-chip { background: #E07B12; }
+/* «Guardado · Deshacer» con el color del resultado */
+.rc-deshacer.k-ok { background: #12693B; }
+.rc-deshacer.k-fal { background: #9E2D22; }
+.rc-deshacer.k-sob { background: #A85A0B; }
+.rc-deshacer.k-ok button, .rc-deshacer.k-fal button, .rc-deshacer.k-sob button { color: #fff; text-decoration: underline; }
+.rc-deshacer.k-ok i, .rc-deshacer.k-fal i, .rc-deshacer.k-sob i { background: rgba(255,255,255,.7); }
+/* Revisión: embalajes con diferencia */
+.rc-env-dif { background: #FDF5F4; border-left: 4px solid #C0392B; padding-left: 8px; padding-right: 6px; border-radius: 6px; }
+.rc-env-dec { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.rc-env-dec .rc-check { margin: 0; }

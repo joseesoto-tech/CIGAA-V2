@@ -23,7 +23,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.3.12';
+  C.versiones.Recibo = '2.3.13';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS', T_CIERRE = 'RECEPCION_CIERRE';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -39,7 +39,7 @@
   function nuevoFormulario() {
     return { material: '', descripcion: '', codigoLeido: '', encontrado: true, esperado: false, almac: '',
       dia: '', mes: '', anio: anioSugerido(), noAplica: false, embalaje: '', unidadesEmb: '', embalajes: '', sueltas: '',
-      sueltasOtroEmb: true, reemplaza: null, conteo: 1, codigoAsociado: false, sinIdentificar: false, ajeno: '', ajenoDigitado: false, lote: '' };
+      sueltasOtroEmb: true, reemplaza: null, conteo: 1, codigoAsociado: false, sinIdentificar: false, ajeno: '', ajenoDigitado: false, lote: '', calculos: {} };
   }
 
   const HTML = `
@@ -79,15 +79,16 @@
       <div class="rc-opc" data-r="embalajes"></div>
       <div class="rc-acum" data-r="acumulado"></div></div>
 
-    <div class="rc-sec"><label class="rc-et"><span class="rc-paso">4</span> Cantidad y confirmar</label>
+    <div class="rc-sec"><label class="rc-et"><span class="rc-paso">4</span> Cantidad y confirmar
+        <button type="button" class="rc-calc" data-r="calc" aria-label="Calculadora">🧮</button></label>
+      <div class="rc-total" data-r="total">Total: <b>0 unidades</b></div>
       <div class="rc-cant">
         <div><small>Und. x embalaje</small><input data-r="uEmb" inputmode="numeric" maxlength="6"></div><i>×</i>
-        <div><small>Embalajes</small><input data-r="nEmb" inputmode="numeric" maxlength="6"></div><i>+</i>
+        <div><small data-r="lblEmb">Embalajes</small><input data-r="nEmb" inputmode="numeric" maxlength="6"></div><i>+</i>
         <div><small>Und. sueltas</small><input data-r="sueltas" inputmode="numeric" maxlength="6"></div>
         <button type="button" class="rc-ok-btn" data-r="confirmar" aria-label="Confirmar el conteo"><small>&nbsp;</small><span>✓</span></button>
       </div>
       <label class="rc-interruptor" data-r="otroFila" hidden><input type="checkbox" data-r="otroEmb" checked><span></span> Las sueltas vienen en otro embalaje (suma 1 envase)</label>
-      <div class="rc-total" data-r="total">Total: <b>0 unidades</b></div>
     </div>
 
     <div class="rc-reg"><h4>LO CONTADO EN ESTE REMOLQUE</h4><div data-r="lista"></div></div>
@@ -230,9 +231,94 @@
     el('anio').innerHTML = '<option value="">—</option>' + Array.from({ length: 8 }, (_, i) => hoy.getFullYear() - 2 + i).map(a => '<option>' + a + '</option>').join('');
     const cfg = rec.config || {};
     const emb = (cfg.embalajes && cfg.embalajes.length ? cfg.embalajes : [{ clave: 'CUBETA GRANDE', nombre: 'Cubeta grande' }, { clave: 'CUBETA MEDIANA', nombre: 'Cubeta mediana' }, { clave: 'CUBETA PEQUENA', nombre: 'Cubeta pequeña' }, { clave: 'CAJAS', nombre: 'Cajas' }, { clave: 'FARDOS', nombre: 'Fardos' }]);
-    el('embalajes').innerHTML = emb.map(e => '<button type="button" data-emb="' + esc(clave(e.clave)) + '" data-nombre="' + esc(e.nombre) + '">' + esc(e.nombre) + '</button>').join('') +
-      '<button type="button" class="rc-btn-est" data-r="estibas">Estibas<small data-r="estResumen">sin registrar</small></button>';
+    // 2.3.13 (José, 28-dic): cada embalaje con su figura (las cubetas en tres tamaños) y la palabra que los
+    // diferencia en grande, para no tocar una cubeta por otra.
+    el('embalajes').innerHTML = emb.map(e => {
+      const n = String(e.nombre || '').trim(), cub = /^cubeta\s+/i.test(n);
+      return '<button type="button" data-emb="' + esc(clave(e.clave)) + '" data-nombre="' + esc(e.nombre) + '">' + iconoEmbalaje(clave(e.clave)) +
+        (cub ? '<span class="rc-e1">CUBETA</span><span class="rc-e2">' + esc(n.replace(/^cubeta\s+/i, '').toUpperCase()) + '</span>' : '<span class="rc-e2">' + esc(n.toUpperCase()) + '</span>') + '</button>';
+    }).join('') +
+      '<button type="button" class="rc-btn-est" data-r="estibas">' + iconoEmbalaje('ESTIBAS') + '<span class="rc-e2">ESTIBAS</span><small data-r="estResumen">sin registrar</small></button>';
     el('anio').value = f.anio || '';
+  }
+
+  // ============================================================
+  // CALCULADORA (2.3.13, José 28-dic): hace la cuenta y pega el resultado en la casilla donde surgió la duda.
+  // La cuenta queda con el conteo (Observación: «Calculado: 21 × 70 = 1470»).
+  // ============================================================
+  let ultimaCasilla = 'nEmb';
+  function evaluarCuenta(expr) {
+    const t = String(expr).replace(/\s/g, '').match(/\d+(?:[.,]\d+)?|[+\-×÷]/g);
+    if (!t || !t.length) return null;
+    const n = []; const op = [];
+    const prio = o => (o === '×' || o === '÷') ? 2 : 1;
+    const aplicar = () => { const b = n.pop(), a = n.pop(), o = op.pop(); if (a === undefined || b === undefined) throw 0; n.push(o === '+' ? a + b : o === '-' ? a - b : o === '×' ? a * b : b === 0 ? NaN : a / b); };
+    try {
+      t.forEach(x => {
+        if (/\d/.test(x)) n.push(Number(x.replace(',', '.')));
+        else { while (op.length && prio(op[op.length - 1]) >= prio(x)) aplicar(); op.push(x); }
+      });
+      while (op.length) aplicar();
+    } catch (e) { return null; }
+    return n.length === 1 && isFinite(n[0]) ? Math.round(n[0] * 1000) / 1000 : null;
+  }
+  function calculoVigente() {
+    return Object.keys(f.calculos || {}).filter(k => el(k) && String(el(k).value) === String(f.calculos[k].res))
+      .map(k => f.calculos[k].expr + ' = ' + f.calculos[k].res).join('; ');
+  }
+  function calculadora() {
+    const campo = ultimaCasilla;
+    const nombre = { uEmb: 'Und. x embalaje', nEmb: (el('lblEmb') && el('lblEmb').textContent) || 'Embalajes', sueltas: 'Und. sueltas' }[campo];
+    let expr = '';
+    const teclas = ['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '-', 'C', '0', '⌫', '+'];
+    const capa = hoja('<h3>Calculadora <small class="rc-calc-para">→ ' + esc(nombre) + '</small></h3>' +
+      '<div class="rc-calc-pant"><div data-h="expr">0</div><b data-h="res"></b></div>' +
+      '<div class="rc-calc-tec">' + teclas.map(k => '<button type="button" data-k="' + k + '"' + (/[÷×+\-]/.test(k) ? ' class="op"' : k === 'C' || k === '⌫' ? ' class="bo"' : '') + '>' + (k === '-' ? '−' : k) + '</button>').join('') + '</div>' +
+      '<button type="button" class="btn" data-h="usar" disabled>Usar</button><button type="button" class="btn sec" data-h="no">Cancelar</button>');
+    const pintar = () => {
+      capa.querySelector('[data-h="expr"]').textContent = expr ? expr.replace(/-/g, '−') : '0';
+      const r = evaluarCuenta(expr);
+      const ok = r !== null && Number.isInteger(r) && r >= 0;
+      capa.querySelector('[data-h="res"]').textContent = r === null ? '' : '= ' + fmt(r) + (ok ? '' : ' (no es un número entero)');
+      const u = capa.querySelector('[data-h="usar"]');
+      u.disabled = !ok;
+      u.textContent = ok ? 'Usar ' + fmt(r) + ' en ' + nombre : 'Usar';
+    };
+    capa.querySelector('.rc-calc-tec').addEventListener('click', e => {
+      const b = e.target.closest('[data-k]'); if (!b) return;
+      const k = b.dataset.k;
+      if (k === 'C') expr = '';
+      else if (k === '⌫') expr = expr.slice(0, -1);
+      else if (/[÷×+\-]/.test(k)) { if (expr && !/[÷×+\-]$/.test(expr)) expr += k; else if (expr) expr = expr.slice(0, -1) + k; }
+      else if (expr.length < 30) expr += k;
+      pintar();
+    });
+    capa.querySelector('[data-h="usar"]').addEventListener('click', () => {
+      const r = evaluarCuenta(expr);
+      if (r === null || !Number.isInteger(r) || r < 0) return;
+      const i = el(campo);
+      i.value = String(r);
+      i.dispatchEvent(new Event('input', { bubbles: true }));
+      f.calculos = f.calculos || {};
+      f.calculos[campo] = { expr: expr.replace(/-/g, '−'), res: String(r) };
+      guardarBorrador();
+      capa.remove();
+      i.focus();
+    });
+    pintar();
+  }
+
+  /** Figura de cada embalaje (SVG en línea: funciona sin internet). */
+  function iconoEmbalaje(k) {
+    const sv = d => '<svg class="rc-ico" viewBox="0 0 40 30" aria-hidden="true">' + d + '</svg>';
+    const st = 'fill="none" stroke="currentColor" stroke-linejoin="round"';
+    if (/GRANDE/.test(k)) return sv('<rect x="2" y="6" width="36" height="20" rx="2" ' + st + ' stroke-width="3"/><path d="M8 12h24M8 18h24" ' + st + ' stroke-width="2"/>');
+    if (/MEDIANA/.test(k)) return sv('<rect x="7" y="10" width="26" height="15" rx="2" ' + st + ' stroke-width="3"/><path d="M12 16h16" ' + st + ' stroke-width="2"/>');
+    if (/PEQUE/.test(k)) return sv('<rect x="12" y="14" width="16" height="11" rx="2" ' + st + ' stroke-width="3"/>');
+    if (/CAJA/.test(k)) return sv('<path d="M6 10l14-6 14 6v14l-14 5-14-5z M6 10l14 6 14-6 M20 16v13" ' + st + ' stroke-width="2.5"/>');
+    if (/FARDO/.test(k)) return sv('<rect x="5" y="6" width="30" height="20" rx="7" ' + st + ' stroke-width="3"/><path d="M15 6v20M25 6v20" ' + st + ' stroke-width="2"/>');
+    if (/ESTIBA/.test(k)) return sv('<path d="M3 20h34M3 26h34M6 20v6M20 20v6M34 20v6" ' + st + ' stroke-width="3"/><rect x="7" y="5" width="26" height="13" ' + st + ' stroke-width="2.5"/>');
+    return sv('<rect x="6" y="8" width="28" height="16" rx="2" ' + st + ' stroke-width="3"/>');
   }
 
   // ============================================================
@@ -455,7 +541,7 @@
   function calcularUnidades() {
     if (!f.material || !f.embalaje) return;
     const u = unidadesConocidas(f.material, f.embalaje);
-    f.unidadesEmb = u === '' ? '0' : String(u);          // sin coincidencia: cero y el cursor va a Und. x embalaje
+    f.unidadesEmb = u === '' ? '' : String(u);           // 2.3.13: sin coincidencia queda VACÍA (no 0) y el cursor va ahí
     el('uEmb').value = f.unidadesEmb;
     pintarTotal();
   }
@@ -482,6 +568,8 @@
       else { clase = ' sob'; nota = 'Sobrante'; }
     }
     caja.className = 'rc-total' + clase;
+    const lbl = el('lblEmb');
+    if (lbl) { lbl.textContent = emb ? emb.dataset.nombre : 'Embalajes'; lbl.classList.toggle('rc-lbl-sel', !!emb); }
     // 2.3.4 (José, 22-dic): se ven las dos cifras, este conteo y el acumulado del material.
     caja.innerHTML = '<span class="rc-t1">Este conteo: <b>' + fmt(t) + ' unidades</b>' +
       (f.embalaje && envases() ? ' · embalajes: <b>' + envases() + ' ' + esc(emb ? emb.dataset.nombre.toLowerCase() : '') + '</b>' : '') + '</span>' +
@@ -581,6 +669,7 @@
       ubicacion: 'RECIBO', conteo: conteoPara(), reemplaza: f.reemplaza || null,
       codigoAsociado: !!f.codigoAsociado, sinIdentificar: !!f.sinIdentificar,
       lote: necesitaLote() ? String(f.lote || '').trim().toUpperCase() : '',
+      calculo: calculoVigente(),
       dni: s.dni, nombre: s.contexto.nombre, fechaDispositivo: new Date().toISOString(), enviada: false
     };
     // Corrección: el conteo anterior deja de contar (queda en la historia).
@@ -606,8 +695,13 @@
   function deshacerPor(cap) {
     cerrarDeshacer();
     const barra = document.createElement('div');
-    barra.className = 'rc-deshacer';
-    barra.innerHTML = '<span>✓ Guardado: <b>' + fmt(cap.total) + ' und</b> de ' + esc(cap.sinIdentificar ? 'producto sin identificar' : cap.material) + '</span><button type="button">Deshacer</button><i></i>';
+    // 2.3.13: la barra toma el color del resultado del material y el celular vibra (1 = completo, 2 = novedad).
+    const g = resumen().find(x => x.material === cap.material && (!cap.sinIdentificar || x.capturas.some(c => c.id === cap.id)));
+    const k = g ? ({ OK: 'ok', FALTANTE: 'fal', SOBRANTE: 'sob' }[g.estado] || '') : '';
+    const txt = { ok: 'COMPLETO', fal: 'FALTANTE', sob: 'SOBRANTE' }[k];
+    barra.className = 'rc-deshacer' + (k ? ' k-' + k : '');
+    barra.innerHTML = '<span>✓ Guardado: <b>' + fmt(cap.total) + ' und</b> de ' + esc(cap.sinIdentificar ? 'producto sin identificar' : cap.material) + (txt && !cap.sinIdentificar ? ' · <b>' + txt + '</b>' : '') + '</span><button type="button">Deshacer</button><i></i>';
+    try { if (navigator.vibrate) navigator.vibrate(k === 'ok' ? 70 : k ? [90, 70, 90] : 40); } catch (e) { /* sin vibración */ }
     document.body.appendChild(barra);
     const t = setTimeout(() => cerrarDeshacer(), 5000);
     deshacer = { barra: barra, t: t, cap: cap };
@@ -758,13 +852,14 @@
     const totalMat = Object.keys(esperados).length;
     const conConteo = g.filter(x => esperados[x.material]).length;
     el('avance').textContent = totalMat ? Math.round(conConteo * 100 / totalMat) + '%' : '—';
-    const NOM = { OK: ['Completo', 'ok'], FALTANTE: ['Faltante', 'fal'], SOBRANTE: ['Sobrante', 'sob'] };
+    // 2.3.13: franja de color y etiqueta con símbolo (se ve de lejos qué quedó completo y qué no).
+    const NOM = { OK: ['✔ Completo', 'ok'], FALTANTE: ['▼ Faltante', 'fal'], SOBRANTE: ['▲ Sobrante', 'sob'] };
     const s = C.Sesion.actual;
     const puedeOtros = !!(rec.puedeAnularOtros);
     el('lista').innerHTML = g.length ? g.map(x => {
       const e = NOM[x.estado];
       const abierto = abiertos[x.clave];
-      return '<div class="rc-item' + (abierto ? ' abierto' : '') + '" data-grupo="' + esc(x.clave) + '">' +
+      return '<div class="rc-item k-' + e[1] + (abierto ? ' abierto' : '') + '" data-grupo="' + esc(x.clave) + '">' +
         '<div class="rc-fila"><b>' + esc(x.clave) + ' · ' + esc(x.descripcion || '') + '</b><span class="rc-chip rc-' + e[1] + '">' + e[0] + '</span></div>' +
         '<small>' + fmt(x.total) + ' und' + (x.recontado ? ' (recuento; el primer conteo fue ' + fmt(x.c1) + ')' : ' en ' + x.capturas.length + ' conteo(s)') + (x.encontrado ? '' : ' · ⚠ ' + (x.material === 'SIN IDENTIFICAR' ? 'novedad para el líder' : 'no está en el maestro')) + '</small>' +
         (abierto ? x.capturas.map(c => '<div class="rc-cap">' +
@@ -848,6 +943,7 @@
       await C.Pendientes.agregar(T_ESTIBAS, { documentos: rec.recepcion.documentos, idRecepcion: rec.idServidor || '', estibas: est });
       capa.remove();
       C.toast('Estibas guardadas.');
+      if (capaRevision) pintarRevision();
       enviar();
     });
   }
@@ -912,6 +1008,7 @@
   let capaRevision = null;
   function revision() {
     if (rec.finalizando) return C.toast('El recibo ya se está finalizando.');
+    Object.keys(embConf).forEach(k => delete embConf[k]);       // cada revisión decide de nuevo
     capaRevision = hoja('<div data-h="rev"></div>');
     capaRevision.querySelector('.rec-hoja').classList.add('rc-revision');
     capaRevision.addEventListener('click', e => { if (e.target === capaRevision) capaRevision = null; });
@@ -974,6 +1071,7 @@
     } catch (e) { envasesProgramados = null; }
   }
 
+  const embConf = {};          // 2.3.13: diferencias de embalajes confirmadas en la revisión (tipo → true)
   async function pintarRevision() {
     if (!capaRevision || !document.body.contains(capaRevision)) { capaRevision = null; return; }
     const d = datosRevision();
@@ -995,9 +1093,14 @@
           '<span class="rc-chip rc-' + e[1] + '">' + e[0] + '</span>' +
           '<button type="button" class="rc-recontar" data-recontar="' + esc(g.material) + '">Recontar</button></div>';
       }).join('') : '<p class="rc-nada">Sin diferencias: todo lo esperado está completo.</p>') +
+      // 2.3.13 (José, 28-dic): los embalajes con diferencia se deciden como los materiales: se registran
+      // (estibas) o se confirma que llegaron así. Sin decidir no se finaliza.
       (d.envases.length ? '<h4>Embalajes</h4>' + d.envases.map(x => {
         const n = { OK: ['Completo', 'ok'], FALTANTE: ['Faltante', 'fal'], SOBRANTE: ['Sobrante', 'sob'], SIN: ['Sin programar', 'sin'] }[x.estado];
-        return '<div class="rc-rev-it rc-env"><div><b>' + esc(x.tipo) + '</b><small>Recibido: ' + fmt(x.recibido) + '</small></div><span class="rc-chip rc-' + n[1] + '">' + n[0] + '</span></div>';
+        const dif = x.estado === 'FALTANTE' || x.estado === 'SOBRANTE';
+        return '<div class="rc-rev-it rc-env' + (dif ? ' rc-env-dif' : '') + '"><div><b>' + esc(x.tipo) + '</b><small>Recibido: ' + fmt(x.recibido) + '</small></div><span class="rc-chip rc-' + n[1] + '">' + n[0] + '</span>' +
+          (dif ? '<div class="rc-env-dec">' + (/estiba/i.test(x.tipo) ? '<button type="button" class="rc-recontar" data-h="regEst">Registrar estibas</button>' : '') +
+            '<label class="rc-check"><input type="checkbox" data-emb-conf="' + esc(x.tipo) + '"' + (embConf[x.tipo] ? ' checked' : '') + '> Confirmo: ' + (x.estado === 'FALTANTE' ? 'no llegaron más' : 'llegaron de más') + '</label></div>' : '') + '</div>';
       }).join('') : '') +
       (d.completos.length ? '<details class="rc-rev-ok"><summary>Completos (' + d.completos.length + ')</summary>' +
         d.completos.map(g => '<div>' + esc(g.material) + ' · ' + esc(g.descripcion || '') + ' · ' + fmt(g.total) + ' und</div>').join('') + '</details>' : '') +
@@ -1006,10 +1109,16 @@
       '<button type="button" class="btn sec" data-h="no">Seguir contando</button>';
     caja.querySelector('[data-h="no"]').addEventListener('click', () => { capaRevision.remove(); capaRevision = null; });
     caja.querySelectorAll('[data-recontar]').forEach(b => b.addEventListener('click', () => recontar(b.dataset.recontar)));
+    caja.querySelectorAll('[data-emb-conf]').forEach(c => c.addEventListener('change', () => { embConf[c.dataset.embConf] = c.checked; }));
+    const regEst = caja.querySelector('[data-h="regEst"]');
+    if (regEst) regEst.addEventListener('click', () => estibas());
     caja.querySelector('[data-h="fin"]').addEventListener('click', () => {
       if (d.bloqueos.length) return C.toast('Primero el líder debe validar ' + d.bloqueos.length + ' conteo(s).');
+      const sinDecidir = d.envases.filter(x => (x.estado === 'FALTANTE' || x.estado === 'SOBRANTE') && !embConf[x.tipo]);
+      if (sinDecidir.length) return C.toast('Embalajes con diferencia: ' + sinDecidir.map(x => x.tipo).join(', ') + '. Regístrelos o confirme que llegaron así.');
       const conf = caja.querySelector('[data-h="conf"]');
       if (conf && !conf.checked) return C.toast('Confirme las diferencias para finalizar.');
+      d.embalajesConfirmados = d.envases.filter(x => (x.estado === 'FALTANTE' || x.estado === 'SOBRANTE') && embConf[x.tipo]).map(x => x.tipo + ' ' + (x.estado === 'FALTANTE' ? 'faltante' : 'sobrante'));
       finalizar(d);
     });
   }
@@ -1052,7 +1161,8 @@
     capaRevision.remove(); capaRevision = null;
     rec.finalizando = true;
     await C.Almacen.guardar('recibos', rec);
-    await C.Pendientes.agregar(T_CIERRE, { clave: rec.recepcion.clave, documentos: rec.recepcion.documentos, idRecepcion: rec.idServidor || '', remolque: rec.recepcion.remolque, confirmado: true });
+    await C.Pendientes.agregar(T_CIERRE, { clave: rec.recepcion.clave, documentos: rec.recepcion.documentos, idRecepcion: rec.idServidor || '', remolque: rec.recepcion.remolque, confirmado: true,
+      embalajesConfirmados: d.embalajesConfirmados || [] });
     C.Interfaz.pintarPendientes();
     el('finalizando').hidden = false;
     C.toast(navigator.onLine ? 'Finalizando el recibo…' : 'Sin señal: el recibo se finaliza apenas vuelva la conexión.');
@@ -1137,6 +1247,8 @@
     el('uEmb').addEventListener('input', () => { f.unidadesEmb = el('uEmb').value; pintarTotal(); });
     el('sueltas').addEventListener('input', () => { f.sueltas = el('sueltas').value; pintarTotal(); });
     el('lote').addEventListener('input', () => { f.lote = el('lote').value; guardarBorrador(); });
+    ['uEmb', 'nEmb', 'sueltas'].forEach(k => el(k).addEventListener('focus', () => { ultimaCasilla = k; }));
+    el('calc').addEventListener('click', e => { e.preventDefault(); calculadora(); });
     el('otroEmb').addEventListener('change', () => { f.sueltasOtroEmb = el('otroEmb').checked; pintarTotal(); });
     el('confirmar').addEventListener('click', confirmar);
     // La × borra todo lo que hay en pantalla; si hay datos además del material, lo confirma.

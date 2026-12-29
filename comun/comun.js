@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
-  const VERSION_APP = '2.3.13';
+  const VERSION_APP = '2.3.14';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
@@ -71,16 +71,26 @@
   // ============================================================
   // REGISTROS PENDIENTES DE SINCRONIZAR (los generan los capítulos operativos)
   // ============================================================
+  let contadorN_ = 0;
+  function siguienteN_() { contadorN_ = Math.max(contadorN_ + 1, Date.now() * 1000); return contadorN_; }
   const Pendientes = {
     async agregar(tipo, datos) {
       const s = Sesion.actual;
       if (!s) throw new Error('No hay sesión activa.');
-      const item = { id: crypto.randomUUID(), dni: s.dni, tipo: tipo, datos: datos, creado: new Date().toISOString(), estado: 'PENDIENTE', error: '' };
+      // 2.3.14: «n» guarda el ORDEN en que se crearon (el id es aleatorio y no sirve para ordenar).
+      const item = { id: crypto.randomUUID(), dni: s.dni, tipo: tipo, datos: datos, creado: new Date().toISOString(), n: siguienteN_(), estado: 'PENDIENTE', error: '' };
       await Almacen.guardar('pendientes', item);
       Interfaz.pintarPendientes();
       return item;
     },
-    lista(dni) { return Almacen.porDni('pendientes', dni || (Sesion.actual && Sesion.actual.dni)).then(l => l || []); },
+    /**
+     * Pendientes EN EL ORDEN EN QUE SE CREARON (2.3.14, José 28-dic). Antes salían en el orden del id aleatorio y
+     * Google podía recibir «Finalizar recibo» antes que unas estibas o un conteo hechos justo antes.
+     */
+    lista(dni) {
+      return Almacen.porDni('pendientes', dni || (Sesion.actual && Sesion.actual.dni)).then(l => (l || []).sort((a, b) =>
+        String(a.creado || '').localeCompare(String(b.creado || '')) || (Number(a.n) || 0) - (Number(b.n) || 0)));
+    },
     async contar() { return Sesion.actual ? (await this.lista()).length : 0; }
   };
 

@@ -13,7 +13,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.3.12';
+  C.versiones.Recepción = '2.3.14';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -436,16 +436,33 @@
       if (motivo.length < 3) { txt.focus(); return C.toast('Escriba el motivo.'); }
       capa.remove();
       await C.Pendientes.agregar(tipo, { idRecepcion: id, clave: r.clave, motivo: motivo });
-      C.toast(tipo === TIPO_REABRIR ? 'Reabriendo el recibo…' : 'Reversando el recibo…');
+      // 2.3.14 (José, 28-dic): pantalla de espera hasta que Google confirme (antes no se sabía si estaba pasando).
+      const cerrar = espera(tipo === TIPO_REABRIR ? 'Reabriendo el recibo…' : 'Reversando el recibo…',
+        navigator.onLine ? 'Remolque ' + r.remolque + ': esperando la confirmación de Google. Tarda unos segundos.' : 'Sin señal: se hará apenas vuelva la conexión.');
       C.conGoogle(llamar => traerConPendientes(llamar), { fondo: true, texto: 'Enviando a Google' })
-        .then(res => { if (res && res.t && res.t.avisos.length) C.mensaje('Revise', res.t.avisos.join('\n'), 'error'); else C.toast(tipo === TIPO_REABRIR ? 'Recibo reabierto.' : 'Recibo reversado.'); })
-        .catch(err => { if (err && (err.tipo === 'SESION' || err.tipo === 'CLAVE')) C.manejarError(err); });
+        .then(res => {
+          cerrar();
+          if (res && res.t && res.t.avisos.length) C.mensaje('Revise', res.t.avisos.join('\n'), 'error');
+          else C.mensaje(tipo === TIPO_REABRIR ? 'Recibo reabierto' : 'Recibo reversado', tipo === TIPO_REABRIR
+            ? 'El remolque ' + r.remolque + ' quedó «En recibo» con todos sus conteos. Pulse «Continuar» para corregir y vuelva a finalizar: se enviará el ACTA CORREGIDA.'
+            : 'El recibo del remolque ' + r.remolque + ' quedó anulado y Programación volvió a como estaba.');
+        })
+        .catch(err => { cerrar(); if (err && (err.tipo === 'SESION' || err.tipo === 'CLAVE')) C.manejarError(err); else C.toast('No se pudo confirmar con Google: queda pendiente y se reintenta solo.'); });
     };
     if (recibido) capa.querySelector('[data-h="reabrir"]').addEventListener('click', () => hacer(TIPO_REABRIR));
     capa.querySelector('[data-h="reversar"]').addEventListener('click', () => {
       if (!confirm('¿Reversar el recibo del remolque ' + r.remolque + '? Sus conteos dejarán de contar.')) return;
       hacer(TIPO_REVERSAR);
     });
+  }
+  /** Pantalla de espera (giro + texto) mientras Google confirma. Devuelve la función que la cierra. */
+  function espera(titulo, texto) {
+    const capa = document.createElement('div');
+    capa.className = 'rc-finalizando';
+    capa.innerHTML = '<div class="rc-fin-caja"><div class="rc-fin-giro" aria-hidden="true"></div><b>' + esc(titulo) + '</b><p>' + esc(texto) + '</p></div>';
+    document.body.appendChild(capa);
+    const t = setTimeout(() => capa.remove(), 60000);          // nunca deja la pantalla bloqueada
+    return () => { clearTimeout(t); capa.remove(); };
   }
   C.trasSincronizar[TIPO_REABRIR] = async () => {};
   C.trasSincronizar[TIPO_REVERSAR] = async () => {};
@@ -557,6 +574,21 @@
 
   // La pantalla de conteo (recepcion-recibo.js) completa su paquete con esto si empezó sin datos.
   C.Recepcion = {
+    /** 2.3.14: el recibo se finalizó en este equipo → la tarjeta pasa ya a Recibido y se consulta a Google. */
+    marcarRecibido: (clave, idRecepcion) => {
+      if (datos && datos.remolques) {
+        datos.remolques.forEach(r => {
+          if (r.clave !== clave) return;
+          r.estado = 'RECIBIDO'; delete r.recibo; delete r.porConfirmar;
+          if (idRecepcion) r.idRecibido = idRecepcion;
+          r.fechaFin = new Date().toISOString().slice(0, 10);
+        });
+        if (datos.miRecibo && datos.miRecibo.clave === clave) delete datos.miRecibo;
+        if (memo) memo.ts = 0;                       // lo guardado ya no vale: se pide de nuevo a Google
+        if (visible()) pintar('Recibo finalizado · actualizando con Google…');
+      }
+      if (navigator.onLine && C.enlaceAbierto()) setTimeout(actualizar, 300);
+    },
     completar: async () => {
       if (navigator.onLine && C.enlaceAbierto()) await C.conGoogle(llamar => traerConPendientes(llamar), { fondo: true, texto: 'Preparando los datos del remolque' }).catch(() => {});
       await completarPaquetes();

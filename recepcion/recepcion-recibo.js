@@ -23,7 +23,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.3.13';
+  C.versiones.Recibo = '2.3.14';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS', T_CIERRE = 'RECEPCION_CIERRE';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -49,7 +49,11 @@
     <div class="rc-der"><b data-r="avance">0%</b><small>avance</small></div>
   </div>
   <div class="rc-cuerpo" data-r="cuerpo">
-    <div class="rc-finalizando" data-r="finalizando" hidden>⏳ Finalizando el recibo: Google lo confirma en unos segundos. No hace falta esperar aquí.</div>
+    <div class="rc-finalizando" data-r="finalizando" hidden><div class="rc-fin-caja">
+      <div class="rc-fin-giro" aria-hidden="true"></div>
+      <b>Finalizando el recibo…</b>
+      <p data-r="finTexto">Google está cerrando el recibo, armando el acta y enviando el correo. Tarda unos segundos: no cierre la app.</p>
+      <button type="button" class="btn sec" data-r="finOcultar">Seguir en otra pantalla</button></div></div>
     <div class="rc-recontando" data-r="recontando" hidden></div>
     <div class="rc-corrigiendo" data-r="corrigiendo" hidden>Corrigiendo un conteo · el ✓ guarda la corrección, la × la cancela</div>
     <label class="rc-et"><span class="rc-paso">1</span> Material</label>
@@ -151,9 +155,13 @@
     pintarCambiar(s);
     pintarOpciones();
     el('finalizando').hidden = !rec.finalizando;
+    if (rec.finalizando) el('finTexto').textContent = navigator.onLine ? 'Esperando la confirmación de Google. Tarda unos segundos: no cierre la app.' : 'Sin señal: el recibo se finaliza apenas vuelva la conexión. Puede seguir en otra pantalla.';
     pintarEstibas();
+    // 2.3.14: mientras llegan los conteos de Google (otro equipo, recibo reabierto) la lista lo dice,
+    // en vez de verse vacía.
+    cargandoServidor = navigator.onLine && C.enlaceAbierto();
     pintarTodo();
-    traerDelServidor();
+    traerDelServidor().finally(() => { if (cargandoServidor) { cargandoServidor = false; if (visible() && rec) pintarTodo(); } });
     // Conteo a medio llenar antes de una recarga: continuar o descartar.
     const b = leerBorrador();
     if (b && b.clave === rec.recepcion.clave && b.f && (b.f.material || b.f.embalajes || b.f.sueltas)) {
@@ -174,16 +182,17 @@
 
   /** Conteos vigentes en Google (otro celular u otro auxiliar del mismo remolque). Por detrás, sin esperas. */
   function traerDelServidor() {
-    if (!rec || !navigator.onLine || !C.enlaceAbierto()) return;
+    if (!rec || !navigator.onLine || !C.enlaceAbierto()) return Promise.resolve();
     const s = C.Sesion.actual;
-    if (trayendo) return;
-    trayendo = true;
-    C.conGoogle(llamar => llamar('recepcionCapturas', s.token, rec.recepcion.documentos, rec.idServidor || ''), { fondo: true, texto: 'Trayendo los conteos del remolque' })
+    if (trayendo) return trayendo;
+    trayendo = C.conGoogle(llamar => llamar('recepcionCapturas', s.token, rec.recepcion.documentos, rec.idServidor || ''), { fondo: true, texto: 'Trayendo los conteos del remolque' })
       .then(r => aplicarServidor(r))
       .catch(() => {})
-      .finally(() => { trayendo = false; });
+      .finally(() => { trayendo = null; });
+    return trayendo;
   }
-  let trayendo = false;
+  let trayendo = null;
+  let cargandoServidor = false;
 
   /** Google es la verdad de lo ya enviado: conteos vigentes, estibas y si el recibo sigue abierto. */
   async function aplicarServidor(r) {
@@ -268,6 +277,7 @@
   }
   function calculadora() {
     const campo = ultimaCasilla;
+    try { if (document.activeElement) document.activeElement.blur(); } catch (e) { /* sin foco */ }   // 2.3.14: sin teclado detrás
     const nombre = { uEmb: 'Und. x embalaje', nEmb: (el('lblEmb') && el('lblEmb').textContent) || 'Embalajes', sueltas: 'Und. sueltas' }[campo];
     let expr = '';
     const teclas = ['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '-', 'C', '0', '⌫', '+'];
@@ -360,10 +370,14 @@
     const palabras = clave(t).split(/\s+/).filter(Boolean);
     if (!palabras.length) return [];
     const digitos = /^\d+$/.test(t.trim());
+    // 2.3.14 (José, 29-dic): el maestro puede tener una fila por embalaje del mismo material; en la búsqueda
+    // el material sale UNA sola vez.
+    const vistos = {};
     return (rec.maestro || []).filter(x => {
-      if (digitos) return x.m.indexOf(t.trim()) === 0;
-      const txt = clave(x.m + ' ' + x.n + ' ' + (x.f || ''));
-      return palabras.every(w => txt.indexOf(w) !== -1);
+      if (vistos[x.m]) return false;
+      const ok = digitos ? x.m.indexOf(t.trim()) === 0 : palabras.every(w => clave(x.m + ' ' + x.n + ' ' + (x.f || '')).indexOf(w) !== -1);
+      if (ok) vistos[x.m] = 1;
+      return ok;
     }).sort((a, b) => a.m.length - b.m.length || a.m.localeCompare(b.m));
   }
 
@@ -495,7 +509,7 @@
       : !f.encontrado
         ? '<b>' + esc(f.material) + '</b>⚠ No está en el maestro. Puede continuar: se avisa para actualizarlo y el líder lo valida.'
         : '<b>' + esc(f.material) + ' · ' + esc(f.descripcion) + '</b>' +
-          [x && x.a, x && x.f, x && x.e ? x.e.charAt(0) + x.e.slice(1).toLowerCase() + (x.uc ? ' de ' + x.uc + ' und' : '') : '']
+          [x && x.a, x && x.f].concat(embalajesConocidos(f.material))
             .filter(Boolean).map(esc).join(' · ') +
           (f.codigoLeido && f.codigoLeido !== f.material ? '<br>Leído: ' + esc(f.codigoLeido) + (f.codigoAsociado ? ' · asociación por validar' : '') : '');
     guardarBorrador();
@@ -530,12 +544,23 @@
   }
 
   /** Unidades por embalaje: Embalajes_Material VALIDADO (Material + embalaje), si no el maestro. */
+  /**
+   * Unidades por embalaje que CIGAA conoce: lo aprendido y validado (Embalajes_Material) o CUALQUIER fila del
+   * maestro de ese material con ese embalaje (2.3.14: el maestro puede tener una fila por embalaje).
+   */
   function unidadesConocidas(material, emb) {
     const v = (rec.embalajes || []).find(x => x.m === material && clave(x.e) === emb);
     if (v) return v.u;
-    const m = maestroDe(material);
-    if (m && clave(m.e) === emb && m.uc) return m.uc;
-    return '';
+    const m = (rec.maestro || []).find(x => x.m === material && clave(x.e) === emb && x.uc);
+    return m ? m.uc : '';
+  }
+  /** Todos los embalajes conocidos del material, para mostrarlos en su tarjeta: «Cubeta mediana de 2 und · Cajas de 2 und». */
+  function embalajesConocidos(material) {
+    const l = [], visto = {};
+    const poner = (e, u) => { const k = clave(e); if (!e || visto[k]) return; visto[k] = 1; l.push(e.charAt(0).toUpperCase() + e.slice(1).toLowerCase() + (u ? ' de ' + u + ' und' : '')); };
+    (rec.maestro || []).filter(x => x.m === material).forEach(x => poner(x.e, x.uc));
+    (rec.embalajes || []).filter(x => x.m === material).forEach(x => poner(x.e, x.u));
+    return l;
   }
 
   function calcularUnidades() {
@@ -870,7 +895,7 @@
           ((c.dni === s.dni || puedeOtros) ? '<span class="rc-acc"><button type="button" data-corregir="' + esc(c.id) + '">Corregir</button><button type="button" data-anular="' + esc(c.id) + '">Anular</button></span>' : '') +
           '</div>').join('') : '') +
         '</div>';
-    }).join('') : '<p class="rc-nada">Aún no hay conteos. Empiece por el paso 1.</p>';
+    }).join('') : (cargandoServidor ? '<p class="rc-nada rc-cargando">⏳ Trayendo los conteos de este remolque desde Google…</p>' : '<p class="rc-nada">Aún no hay conteos. Empiece por el paso 1.</p>');
   }
 
   // ============================================================
@@ -1012,9 +1037,12 @@
     capaRevision = hoja('<div data-h="rev"></div>');
     capaRevision.querySelector('.rec-hoja').classList.add('rc-revision');
     capaRevision.addEventListener('click', e => { if (e.target === capaRevision) capaRevision = null; });
+    // 2.3.14: la revisión espera lo último de Google (otros equipos, un recibo reabierto) antes de dejar finalizar.
+    revisionAlDia = !(navigator.onLine && C.enlaceAbierto());
     leerEnvasesProgramados().then(() => pintarRevision());
-    traerDelServidor();                                     // lo de los otros equipos, por detrás
+    traerDelServidor(true).then(() => { revisionAlDia = true; if (capaRevision) pintarRevision(); });
   }
+  let revisionAlDia = true;
 
   /** Lo que la revisión necesita, calculado en el equipo (instantáneo) con lo último de Google. */
   function datosRevision() {
@@ -1081,6 +1109,7 @@
     if (!caja) return;
     const marcado = caja.querySelector('[data-h="conf"]') && caja.querySelector('[data-h="conf"]').checked;
     caja.innerHTML = '<h3>Finalizar recibo · ' + esc(rec.recepcion.remolque || '') + '</h3>' +
+      (revisionAlDia ? '' : '<p class="rc-rev-al">⏳ Trayendo lo último de Google (conteos y estibas de todos los equipos)…</p>') +
       '<p class="rc-rev-res"><b class="rc-ok-t">' + d.completos.length + ' completo(s)</b> · <b class="rc-fal-t">' + d.novedades.length + ' con diferencia</b>' +
       (porEnviar ? ' · <b>' + porEnviar + ' por enviar</b>' : '') + '</p>' +
       (d.bloqueos.length ? '<div class="rc-bloq"><b>⛔ Esperando validación del líder (' + d.bloqueos.length + ')</b>' +
@@ -1113,6 +1142,7 @@
     const regEst = caja.querySelector('[data-h="regEst"]');
     if (regEst) regEst.addEventListener('click', () => estibas());
     caja.querySelector('[data-h="fin"]').addEventListener('click', () => {
+      if (!revisionAlDia) return C.toast('Espere un momento: se están trayendo los conteos de Google.');
       if (d.bloqueos.length) return C.toast('Primero el líder debe validar ' + d.bloqueos.length + ' conteo(s).');
       const sinDecidir = d.envases.filter(x => (x.estado === 'FALTANTE' || x.estado === 'SOBRANTE') && !embConf[x.tipo]);
       if (sinDecidir.length) return C.toast('Embalajes con diferencia: ' + sinDecidir.map(x => x.tipo).join(', ') + '. Regístrelos o confirme que llegaron así.');
@@ -1164,8 +1194,10 @@
     await C.Pendientes.agregar(T_CIERRE, { clave: rec.recepcion.clave, documentos: rec.recepcion.documentos, idRecepcion: rec.idServidor || '', remolque: rec.recepcion.remolque, confirmado: true,
       embalajesConfirmados: d.embalajesConfirmados || [] });
     C.Interfaz.pintarPendientes();
+    // 2.3.14 (José, 28-dic): pantalla de espera clara mientras Google cierra, arma el acta y envía el correo.
+    el('finTexto').textContent = navigator.onLine ? 'Google está cerrando el recibo, armando el acta y enviando el correo. Tarda unos segundos: no cierre la app.'
+      : 'Sin señal: el recibo se finaliza apenas vuelva la conexión. Puede seguir en otra pantalla.';
     el('finalizando').hidden = false;
-    C.toast(navigator.onLine ? 'Finalizando el recibo…' : 'Sin señal: el recibo se finaliza apenas vuelva la conexión.');
     enviar();
   }
 
@@ -1181,8 +1213,10 @@
       if (activo && activo.id === r.id) await C.Almacen.borrar('estado', 'recibo_activo_' + C.Sesion.actual.dni);
       try { localStorage.removeItem(claveBorrador()); } catch (e) { /* sin acción */ }
       const z = res.resumen;
-      C.mensaje('Recibo finalizado', 'Remolque ' + (res.remolque || r.recepcion.remolque) + (z ? ': ' + z.materiales + ' referencias esperadas, ' + z.completos + ' exactas y ' + z.novedad + ' con novedad' + (z.exactitud != null ? '. Exactitud de la remisión: ' + String(z.exactitud).replace('.', ',') + ' %' : '') + (z.envases ? '. Embalajes: ' + z.envases : '') + '.' : '.') + (res.correo === 'enviado' ? ' Se envió el correo con el acta.' : res.correo === 'error' ? ' ⚠ El correo no se pudo enviar (quedó registrado).' : '') + ' Quedó «Recibido» en Programación.');
+      C.mensaje('Recibo finalizado', 'Remolque ' + (res.remolque || r.recepcion.remolque) + (z ? ': ' + z.materiales + ' referencias esperadas, ' + z.completos + ' exactas y ' + z.novedad + ' con novedad' + (z.exactitud != null ? '. Exactitud de la remisión: ' + String(z.exactitud).replace('.', ',') + ' %' : '') + (z.envases ? '. Embalajes: ' + z.envases : '') + '.' : '.') + (res.correo === 'enviado' ? ' Se envió el correo con el acta.' : res.correo === 'en_cola' ? ' El acta y el correo salen en el próximo minuto.' : res.correo === 'error' ? ' ⚠ El correo no se pudo enviar (quedó registrado).' : '') + ' Quedó «Recibido» en Programación.');
       if (rec === r) { rec = null; servidor = []; }
+      // 2.3.14 (video del 28-dic): Programación no debe seguir mostrando «En recibo / Continuar / Reversar».
+      if (C.Recepcion && C.Recepcion.marcarRecibido) C.Recepcion.marcarRecibido(item.datos.clave, res.idRecepcion || item.datos.idRecepcion || '');
       if (visible()) C.mostrarVista('programacion');
     } else {
       r.finalizando = false;                                // Google no lo aceptó (p. ej., falta el líder): se sigue
@@ -1259,6 +1293,7 @@
     });
     el('embalajes').addEventListener('click', e => { if (e.target.closest('[data-r="estibas"]') && rec) estibas(); });
     el('terminar').addEventListener('click', () => { if (rec) revision(); });
+    el('finOcultar').addEventListener('click', () => { el('finalizando').hidden = true; C.mostrarVista('programacion'); });
     el('cambiar').addEventListener('click', cambiarRecibo);
     el('lista').addEventListener('click', e => {
       const c = e.target.closest('[data-corregir]'), a = e.target.closest('[data-anular]');

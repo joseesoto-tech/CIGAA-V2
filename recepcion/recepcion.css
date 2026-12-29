@@ -302,3 +302,14 @@ td .rec-gestion { width: auto; display: inline-block; margin: 4px 0 0 6px; paddi
 .rc-env-dif { background: #FDF5F4; border-left: 4px solid #C0392B; padding-left: 8px; padding-right: 6px; border-radius: 6px; }
 .rc-env-dec { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 .rc-env-dec .rc-check { margin: 0; }
+
+/* 2.3.14 (José, 28-dic): espera clara al finalizar (Google cierra, arma el acta y envía el correo) */
+.rc-finalizando:not([hidden]) { position: fixed; inset: 0; z-index: 90; background: rgba(23,33,43,.55); display: flex; align-items: center; justify-content: center; padding: 20px; margin: 0; border-radius: 0; }
+.rc-fin-caja { background: #fff; border-radius: 14px; padding: 22px 20px 16px; max-width: 360px; width: 100%; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.3); color: var(--texto); }
+.rc-fin-caja b { display: block; font-size: 18px; margin: 12px 0 6px; color: var(--azul-o); }
+.rc-fin-caja p { font-size: 14px; font-weight: 400; color: var(--texto2); margin: 0 0 14px; line-height: 1.4; }
+.rc-fin-caja .btn { width: 100%; }
+.rc-fin-giro { width: 46px; height: 46px; margin: 0 auto; border-radius: 50%; border: 5px solid #D6E7F5; border-top-color: var(--azul); animation: rc-giro 0.9s linear infinite; }
+@keyframes rc-giro { to { transform: rotate(360deg); } }
+.rc-rev-al { background: #E8F1FA; color: #0C447C; border-radius: 8px; padding: 8px 10px; font-size: 13px; font-weight: 700; }
+.rc-cargando { background: #E8F1FA; color: #0C447C; border-radius: 8px; padding: 10px; font-weight: 700; }

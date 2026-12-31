@@ -1,3 +1,4 @@
+/* CIGAA v2.3.17 · recepcion.css */
 /* CIGAA · recepcion/recepcion.css · Capítulo 2: Recepción (prefijo rec-) */
 .rec-cab { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .rec-cab h2 { margin: 0; font-size: 18px; }
@@ -313,3 +314,9 @@ td .rec-gestion { width: auto; display: inline-block; margin: 4px 0 0 6px; paddi
 @keyframes rc-giro { to { transform: rotate(360deg); } }
 .rc-rev-al { background: #E8F1FA; color: #0C447C; border-radius: 8px; padding: 8px 10px; font-size: 13px; font-weight: 700; }
 .rc-cargando { background: #E8F1FA; color: #0C447C; border-radius: 8px; padding: 10px; font-weight: 700; }
+
+/* 2.3.17 (José, 31-dic): con conexión se muestra lo real; mientras llega, lo guardado se ve atenuado y no se toca. */
+.rec-esperando .rec-kpis, .rec-esperando .rec-tabla, .rec-esperando .rec-lista, .rec-esperando .rec-validar { opacity: .45; pointer-events: none; filter: grayscale(.4); }
+.rec-esperando-aviso { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: #E8F2FA; color: #005A96; font-size: 13px; font-weight: 600; }
+.rc-rev-aviso { margin: 4px 0 8px; padding: 6px 10px; border-left: 4px solid #E5A000; background: #FFF8E5; color: #17212B; font-size: 13px; }
+.rc-finalizar[disabled] { opacity: .7; cursor: wait; }

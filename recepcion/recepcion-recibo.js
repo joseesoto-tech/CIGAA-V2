@@ -1,3 +1,4 @@
+/* CIGAA v2.3.17 · recepcion-recibo.js */
 /*
  * CIGAA · recepcion/recepcion-recibo.js · Capítulo 2.3: Recibo en ciego (conteo)
  * 2.3 (José, 21-dic): sin Ubicación (todo queda en RECIBO; las alertas de fecha siguen) · el ✓ junto a la
@@ -23,7 +24,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.3.16';
+  C.versiones.Recibo = '2.3.17';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS', T_CIERRE = 'RECEPCION_CIERRE';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -186,8 +187,8 @@
     const s = C.Sesion.actual;
     if (trayendo) return trayendo;
     trayendo = C.conGoogle(llamar => llamar('recepcionCapturas', s.token, rec.recepcion.documentos, rec.idServidor || ''), { fondo: true, texto: 'Trayendo los conteos del remolque' })
-      .then(r => aplicarServidor(r))
-      .catch(() => {})
+      .then(async r => { await aplicarServidor(r); return true; })
+      .catch(() => false)
       .finally(() => { trayendo = null; });
     return trayendo;
   }
@@ -947,26 +948,36 @@
   function estibas() {
     const tipos = ((rec.config || {}).estibas || []);
     const actual = rec.estibas || {};
-    const capa = hoja('<h3>Estibas recibidas en el remolque</h3><p>Solo informa cuántas llegaron de cada tipo. Se compara con Programación.</p>' +
+    // 2.3.17 (José, 31-dic): lo digitado se guarda solo al salir (Cerrar, tocar fuera o cambiar de vista), sin preguntar.
+    const capa = hoja('<h3>Estibas recibidas en el remolque</h3><p>Solo informa cuántas llegaron de cada tipo. Se compara con Programación. Lo que digite se guarda al cerrar.</p>' +
       tipos.map(t => '<div class="rc-est"><b>' + esc(t.nombre) + '</b><input inputmode="numeric" maxlength="3" data-est="' + esc(t.nombre) + '" value="' + (actual[t.nombre] || '') + '"></div>').join('') +
       '<div class="rc-total" data-r="totalEst"></div>' +
-      '<button type="button" class="btn" data-h="ok">Guardar estibas</button><button type="button" class="btn sec" data-h="no">Cancelar</button>');
+      '<button type="button" class="btn" data-h="ok">Guardar estibas</button><button type="button" class="btn sec" data-h="no">Cerrar</button>');
     const prog = (rec.recepcion.envasesEsperados || {}).estibas;
+    const leer = () => { const est = {}; capa.querySelectorAll('[data-est]').forEach(i => { est[i.dataset.est] = num(i.value); }); return est; };
+    const igual = (a, b) => Object.keys(Object.assign({}, a, b)).every(k => num(a[k]) === num(b[k]));
     const sumar = () => { const t = Array.from(capa.querySelectorAll('[data-est]')).reduce((a, i) => a + num(i.value), 0); capa.querySelector('[data-r="totalEst"]').innerHTML = 'Total: <b>' + t + ' estibas</b>' + (prog ? ' · Programadas: ' + prog : ''); };
     capa.addEventListener('input', sumar); sumar();
-    capa.querySelector('[data-h="ok"]').addEventListener('click', async () => {
-      const est = {};
-      capa.querySelectorAll('[data-est]').forEach(i => { est[i.dataset.est] = num(i.value); });
-      rec.estibas = est;
-      await C.Almacen.guardar('recibos', rec);
-      pintarEstibas();
-      pintarAcumulado();
-      await C.Pendientes.agregar(T_ESTIBAS, { documentos: rec.recepcion.documentos, idRecepcion: rec.idServidor || '', estibas: est });
-      capa.remove();
-      C.toast('Estibas guardadas.');
+    let guardado = false;
+    const recDe = rec;
+    const guardar = async (siempre) => {
+      if (guardado) return;
+      guardado = true;
+      const est = leer();
+      if (!siempre && igual(est, actual)) return;         // nada nuevo: no se envía otra vez
+      recDe.estibas = est;
+      await C.Almacen.guardar('recibos', recDe);
+      await C.Pendientes.agregar(T_ESTIBAS, { documentos: recDe.recepcion.documentos, idRecepcion: recDe.idServidor || '', estibas: est });
+      if (rec === recDe) { pintarEstibas(); pintarAcumulado(); }
+      C.toast('Estibas guardadas: ' + (Object.keys(est).filter(k => est[k]).map(k => est[k] + ' ' + k).join(', ') || '0'));
       if (capaRevision) pintarRevision();
       enviar();
-    });
+    };
+    capa.querySelector('[data-h="ok"]').addEventListener('click', () => { guardar(true); capa.remove(); });
+    // Cualquier otra forma de cerrar (Cerrar, tocar fuera, salir de la vista) también guarda lo nuevo.
+    const vigia = new MutationObserver(() => { if (!document.body.contains(capa)) { vigia.disconnect(); guardar(false); } });
+    vigia.observe(document.body, { childList: true });
+    window.addEventListener('pagehide', () => guardar(false), { once: true });
   }
 
   function pintarEstibas() {
@@ -1036,9 +1047,27 @@
     // 2.3.14: la revisión espera lo último de Google (otros equipos, un recibo reabierto) antes de dejar finalizar.
     revisionAlDia = !(navigator.onLine && C.enlaceAbierto());
     leerEnvasesProgramados().then(() => pintarRevision());
-    traerDelServidor(true).then(() => { revisionAlDia = true; if (capaRevision) pintarRevision(); });
+    if (!revisionAlDia) traerRevision();
   }
-  let revisionAlDia = true;
+  let revisionAlDia = true, revisionLenta = false, relojRevision = null;
+  /** 2.3.17: trae lo último de Google para la revisión. Si en 30 s no llega (o falla), ofrece Reintentar. */
+  function traerRevision() {
+    const revisionLentaAntes = revisionLenta;
+    revisionAlDia = false; revisionLenta = false;
+    clearTimeout(relojRevision);
+    if (capaRevision) pintarRevision();
+    const intento = {};
+    traerRevision.ultimo = intento;
+    relojRevision = setTimeout(() => { if (traerRevision.ultimo === intento && !revisionAlDia) { revisionLenta = true; if (capaRevision) pintarRevision(); } }, ESPERA_REVISION_MS);
+    if (revisionLentaAntes) trayendo = null;     // Reintentar: una consulta nueva, sin esperar la que no respondió
+    traerDelServidor(true).then(ok => {
+      if (traerRevision.ultimo !== intento) return;
+      clearTimeout(relojRevision);
+      if (ok === false) revisionLenta = true; else revisionAlDia = true;
+      if (capaRevision) pintarRevision();
+    });
+  }
+  const ESPERA_REVISION_MS = 30000;
 
   /** Lo que la revisión necesita, calculado en el equipo (instantáneo) con lo último de Google. */
   function datosRevision() {
@@ -1104,20 +1133,24 @@
     const caja = capaRevision.querySelector('[data-h="rev"]');
     if (!caja) return;
     const marcado = caja.querySelector('[data-h="conf"]') && caja.querySelector('[data-h="conf"]').checked;
+    const difEmb = d.envases.filter(x => x.estado === 'FALTANTE' || x.estado === 'SOBRANTE').length;
     caja.innerHTML = '<h3>Finalizar recibo · ' + esc(rec.recepcion.remolque || '') + '</h3>' +
       (revisionAlDia ? '' : '<p class="rc-rev-al">⏳ Trayendo lo último de Google (conteos y estibas de todos los equipos)…</p>') +
-      '<p class="rc-rev-res"><b class="rc-ok-t">' + d.completos.length + ' completo(s)</b> · <b class="rc-fal-t">' + d.novedades.length + ' con diferencia</b>' +
+      // 2.3.17 (José, 31-dic): materiales y embalajes por separado, y el resumen cuenta los dos.
+      '<p class="rc-rev-res">Materiales: <b class="rc-ok-t">' + d.completos.length + ' completo(s)</b> · <b class="rc-fal-t">' + d.novedades.length + ' con diferencia</b>' +
+      (difEmb ? ' · Embalajes: <b class="rc-fal-t">' + difEmb + ' con diferencia</b>' : '') +
       (porEnviar ? ' · <b>' + porEnviar + ' por enviar</b>' : '') + '</p>' +
+      (d.novedades.length || difEmb ? '<p class="rc-rev-aviso">Revise: ' + [d.novedades.length ? d.novedades.length + ' diferencia(s) en materiales' : '', difEmb ? difEmb + ' en embalajes' : ''].filter(Boolean).join(' y ') + '.</p>' : '') +
       (d.bloqueos.length ? '<div class="rc-bloq"><b>⛔ Esperando validación del líder (' + d.bloqueos.length + ')</b>' +
         d.bloqueos.map(c => '<div>' + esc(c.material === 'SIN IDENTIFICAR' ? 'Sin identificar: ' + (c.descripcion || '') + ' · código ' + (c.codigoLeido || '') + ' · lote ' + (c.lote || '') : c.material + ' (sin maestro)') + ' · ' + fmt(c.total) + ' und</div>').join('') +
         '<small>El líder lo resuelve desde su CIGAA (Programación › Por validar). Esta pantalla se actualiza sola.</small></div>' : '') +
-      (d.novedades.length ? '<h4>Diferencias</h4>' + d.novedades.map(g => {
+      (d.novedades.length ? '<h4>Materiales con diferencia</h4>' + d.novedades.map(g => {
         const e = NOM[g.estado] || NOM.FALTANTE;
         return '<div class="rc-rev-it"><div><b>' + esc(g.material) + '</b> ' + esc(g.descripcion || '') +
           '<small>Contado: ' + fmt(g.total) + ' und' + (g.recontado ? ' · ya recontado' : '') + '</small></div>' +
           '<span class="rc-chip rc-' + e[1] + '">' + e[0] + '</span>' +
           '<button type="button" class="rc-recontar" data-recontar="' + esc(g.material) + '">Recontar</button></div>';
-      }).join('') : '<p class="rc-nada">Sin diferencias: todo lo esperado está completo.</p>') +
+      }).join('') : '<p class="rc-nada">Materiales: sin diferencias, todo lo esperado está completo.</p>') +
       // 2.3.13 (José, 28-dic): los embalajes con diferencia se deciden como los materiales: se registran
       // (estibas) o se confirma que llegaron así. Sin decidir no se finaliza.
       (d.envases.length ? '<h4>Embalajes</h4>' + d.envases.map(x => {
@@ -1129,16 +1162,22 @@
       }).join('') : '') +
       (d.completos.length ? '<details class="rc-rev-ok"><summary>Completos (' + d.completos.length + ')</summary>' +
         d.completos.map(g => '<div>' + esc(g.material) + ' · ' + esc(g.descripcion || '') + ' · ' + fmt(g.total) + ' und</div>').join('') + '</details>' : '') +
-      (d.novedades.length ? '<label class="rc-check rc-conf"><input type="checkbox" data-h="conf"' + (marcado ? ' checked' : '') + '> Revisé y confirmo las ' + d.novedades.length + ' diferencia(s): los faltantes, lo que no llegó y los sobrantes.</label>' : '') +
-      '<button type="button" class="btn rc-finalizar" data-h="fin">Finalizar recibo</button>' +
+      (d.novedades.length ? '<label class="rc-check rc-conf"><input type="checkbox" data-h="conf"' + (marcado ? ' checked' : '') + '> Revisé y confirmo las ' + d.novedades.length + ' diferencia(s) en materiales: los faltantes, lo que no llegó y los sobrantes.</label>' : '') +
+      // 2.3.17 (José, 31-dic): mientras llega lo último de Google el botón lo dice y no responde; a los 30 s, Reintentar.
+      (revisionAlDia ? '<button type="button" class="btn rc-finalizar" data-h="fin">Finalizar recibo</button>'
+        : revisionLenta ? '<button type="button" class="btn rc-finalizar" data-h="reintentar">↻ Reintentar: Google no respondió</button>'
+        : '<button type="button" class="btn rc-finalizar" data-h="fin" disabled>⏳ Trayendo lo último de Google…</button>') +
       '<button type="button" class="btn sec" data-h="no">Seguir contando</button>';
     caja.querySelector('[data-h="no"]').addEventListener('click', () => { capaRevision.remove(); capaRevision = null; });
     caja.querySelectorAll('[data-recontar]').forEach(b => b.addEventListener('click', () => recontar(b.dataset.recontar)));
     caja.querySelectorAll('[data-emb-conf]').forEach(c => c.addEventListener('change', () => { embConf[c.dataset.embConf] = c.checked; }));
     const regEst = caja.querySelector('[data-h="regEst"]');
     if (regEst) regEst.addEventListener('click', () => estibas());
-    caja.querySelector('[data-h="fin"]').addEventListener('click', () => {
-      if (!revisionAlDia) return C.toast('Espere un momento: se están trayendo los conteos de Google.');
+    const reint = caja.querySelector('[data-h="reintentar"]');
+    if (reint) reint.addEventListener('click', () => traerRevision());
+    const btnFin = caja.querySelector('[data-h="fin"]');
+    if (btnFin) btnFin.addEventListener('click', () => {
+      if (!revisionAlDia) return;
       if (d.bloqueos.length) return C.toast('Primero el líder debe validar ' + d.bloqueos.length + ' conteo(s).');
       const sinDecidir = d.envases.filter(x => (x.estado === 'FALTANTE' || x.estado === 'SOBRANTE') && !embConf[x.tipo]);
       if (sinDecidir.length) return C.toast('Embalajes con diferencia: ' + sinDecidir.map(x => x.tipo).join(', ') + '. Regístrelos o confirme que llegaron así.');

@@ -1,3 +1,4 @@
+/* CIGAA v2.3.17 · recepcion-programacion.js */
 /*
  * CIGAA · recepcion/recepcion-programacion.js · Capítulo 2.1: Programación de recepción
  * --------------------------------------------------------------------------------------
@@ -13,7 +14,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.3.14';
+  C.versiones.Recepción = '2.3.17';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -84,26 +85,52 @@
     }
     const minutos = minutosPref();
     const propio = memo && memo.cedi === s.contexto.cedi && memo.dni === s.dni;
+    // 2.3.17 (José, 31-dic): con conexión se muestra lo REAL. Mientras Google responde, lo guardado se ve atenuado,
+    // con «Actualizando…», y no se puede tocar. Sin conexión se ve lo guardado con su hora.
     if (propio) {
       datos = memo.datos;
-      pintar('Actualizado a las ' + datos.hora);
-      // 2.3.1: al entrar siempre se consulta por detrás (salvo que la consulta tenga menos de 10 s).
       const viejo = minutos !== 0 && Date.now() - memo.ts >= 10000;
-      if (viejo && navigator.onLine && !(op && op.rearmado)) actualizar();
+      const consultar = viejo && navigator.onLine && !(op && op.rearmado);
+      esperandoGoogle(consultar);
+      pintar(consultar ? 'Datos de las ' + datos.hora : 'Actualizado a las ' + datos.hora);
+      if (consultar) actualizar();
       return;
     }
     datos = null;
-    if (navigator.onLine && !(op && op.rearmado) && minutos !== 0) actualizar();
+    const consultar = navigator.onLine && !(op && op.rearmado) && minutos !== 0;
+    esperandoGoogle(consultar);
+    if (consultar) actualizar();
     C.Almacen.leer('estado', clave('programacion')).then(async guardado => {
       if (guardado && !datos) {
         datos = guardado.datos;
         await marcarPorConfirmar();
         pintar('Datos de las ' + guardado.datos.hora + (navigator.onLine ? '' : ' · sin conexión'));
+        if (actualizando) esperandoGoogle(true);
       } else if (!guardado && !datos) {
         mostrarVacio(!navigator.onLine ? 'Sin conexión y sin datos guardados en este equipo. Conéctese y toque Actualizar.'
           : minutos === 0 ? 'Toque Actualizar para consultar la programación.' : 'Consultando la programación…');
       }
     }).catch(() => {});
+  }
+
+  /**
+   * 2.3.17: lo guardado en el equipo, atenuado y sin poder tocarse, mientras llega lo real de Google.
+   * Nunca más de 30 s: si Google no responde, se libera y dice de qué hora son los datos.
+   */
+  let relojEspera = null;
+  function esperandoGoogle(si) {
+    if (!raiz) return;
+    clearTimeout(relojEspera);
+    raiz.classList.toggle('rec-esperando', !!si);
+    let aviso = raiz.querySelector('.rec-esperando-aviso');
+    if (si) {
+      if (!aviso) { aviso = document.createElement('div'); aviso.className = 'rec-esperando-aviso'; raiz.insertBefore(aviso, el('kpis')); }
+      aviso.textContent = '⏳ Actualizando la programación con Google…';
+      relojEspera = setTimeout(() => {
+        esperandoGoogle(false);
+        if (visible() && datos) el('hora').textContent = 'Datos de las ' + datos.hora + ' · Google no respondió';
+      }, 30000);
+    } else if (aviso) aviso.remove();
   }
 
   /** Consulta a Google sin bloquear la pantalla (indicador «Google…» arriba). */
@@ -112,8 +139,10 @@
     actualizando = true;
     const s = C.Sesion.actual;
     C.conGoogle(llamar => traerConPendientes(llamar), { fondo: true, texto: 'Actualizando la programación' })
-      .then(r => { if (r.t && r.t.avisos.length) C.mensaje('Revise', r.t.avisos.join('\n'), 'error'); })
+      .then(r => { esperandoGoogle(false); if (r.t && r.t.avisos.length) C.mensaje('Revise', r.t.avisos.join('\n'), 'error'); })
       .catch(err => {
+        esperandoGoogle(false);
+        if (datos && visible()) el('hora').textContent = 'Datos de las ' + datos.hora + ' · sin respuesta de Google';
         if (!datos) mostrarVacio('No se pudo consultar la programación. Se reintenta solo; también puede tocar Actualizar.');
         if (err && (err.tipo === 'SESION' || err.tipo === 'CLAVE' || err.tipo === 'PERMISO')) C.manejarError(err);
         else if (visible()) C.toast('Sin respuesta de Google: se muestra lo guardado y se reintenta solo.');
@@ -160,6 +189,7 @@
     await C.Almacen.guardar('estado', { clave: clave('programacion'), datos: r }).catch(() => {});
     await marcarPorConfirmar();
     await completarPaquetes();
+    esperandoGoogle(false);
     if (visible()) pintar('Actualizado a las ' + r.hora);
   }
 

@@ -1,3 +1,4 @@
+/* CIGAA v2.3.17 · comun.js */
 /*
  * CIGAA · comun/comun.js · Núcleo de la app (transversal)
  * --------------------------------------------------------
@@ -10,7 +11,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
-  const VERSION_APP = '2.3.16';
+  const VERSION_APP = '2.3.17';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
@@ -80,6 +81,19 @@
   }
   /** Si Google pide una app más nueva, barra fija arriba con «Actualizar ahora» (no bloquea: los datos no se pierden). */
   function revisarVersion_(contexto) {
+    // 2.3.17: verificador de instalación. Si Google tiene una versión anterior a la app, al Key User (R01)
+    // se le avisa que falta pegar o publicar en Apps Script («Nueva versión»).
+    let av = document.getElementById('avisoPublicar');
+    const srv = contexto && contexto.version;
+    if (contexto && contexto.rol === 'R01' && srv && versionMenor_(srv, VERSION_APP)) {
+      if (!av) {
+        av = document.createElement('div');
+        av.id = 'avisoPublicar';
+        av.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:200;background:#E5A000;color:#17212B;font:700 13px Arial,sans-serif;padding:8px 12px;text-align:center';
+        document.body.appendChild(av);
+      }
+      av.textContent = '⚠ Key User: la app es v' + VERSION_APP + ' pero Google responde con v' + srv + '. Falta pegar los archivos de Apps Script o publicar la «Nueva versión».';
+    } else if (av) av.remove();
     const min = contexto && contexto.versionMinApp;
     let barra = document.getElementById('avisoVersion');
     if (!min || !versionMenor_(VERSION_APP, min)) { if (barra) barra.remove(); return; }
@@ -321,6 +335,8 @@
         const limpiar = () => { clearTimeout(limite); try { delete window[cb]; } catch (e) { window[cb] = undefined; } s.remove(); };
         const limite = setTimeout(() => {
           limpiar(); Puerta.anotar(fn + ' (sin respuesta)', Date.now() - t0);
+          // 2.3.17: si la respuesta llega tarde (señal muy lenta), se ignora sin error de JavaScript.
+          window[cb] = () => {}; setTimeout(() => { try { delete window[cb]; } catch (e) { window[cb] = undefined; } }, 300000);
           falla(new Error('PUERTA: Google tardó demasiado en responder. Intente de nuevo.'));
         }, 60000);
         window[cb] = r => {

@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
-  const VERSION_APP = '2.3.14';
+  const VERSION_APP = '2.3.16';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
@@ -71,6 +71,32 @@
   // ============================================================
   // REGISTROS PENDIENTES DE SINCRONIZAR (los generan los capítulos operativos)
   // ============================================================
+  // ---------- 2.3.15: «Actualice CIGAA» ----------
+  /** 2.3.15 > 2.3.9 (compara número por número). */
+  function versionMenor_(a, b) {
+    const x = String(a || '').split('.').map(Number), y = String(b || '').split('.').map(Number);
+    for (let k = 0; k < Math.max(x.length, y.length); k++) { if ((x[k] || 0) !== (y[k] || 0)) return (x[k] || 0) < (y[k] || 0); }
+    return false;
+  }
+  /** Si Google pide una app más nueva, barra fija arriba con «Actualizar ahora» (no bloquea: los datos no se pierden). */
+  function revisarVersion_(contexto) {
+    const min = contexto && contexto.versionMinApp;
+    let barra = document.getElementById('avisoVersion');
+    if (!min || !versionMenor_(VERSION_APP, min)) { if (barra) barra.remove(); return; }
+    if (barra) return;
+    barra = document.createElement('div');
+    barra.id = 'avisoVersion';
+    barra.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:200;background:#C0392B;color:#fff;font:700 14px Arial,sans-serif;padding:10px 12px;display:flex;gap:10px;align-items:center;justify-content:space-between;box-shadow:0 2px 8px rgba(0,0,0,.25)';
+    barra.innerHTML = '<span>⚠ Actualice CIGAA: este equipo tiene la v' + VERSION_APP + ' y se necesita la v' + min + '.</span><button type="button" style="background:#fff;color:#C0392B;border:0;border-radius:6px;padding:7px 10px;font-weight:700">Actualizar ahora</button>';
+    barra.querySelector('button').addEventListener('click', async () => {
+      if (!navigator.onLine) { alert('Conéctese a internet para actualizar. Sus datos pendientes no se pierden.'); return; }
+      try { const r = await navigator.serviceWorker.getRegistration(); if (r) await r.update(); } catch (e) { /* sin service worker */ }
+      try { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } catch (e) { /* sin caché */ }
+      location.reload();
+    });
+    document.body.appendChild(barra);
+  }
+
   let contadorN_ = 0;
   function siguienteN_() { contadorN_ = Math.max(contadorN_ + 1, Date.now() * 1000); return contadorN_; }
   const Pendientes = {
@@ -423,6 +449,7 @@
 
     /** Guarda la sesión que entregó Google (respuesta de ingreso o de sincronizar). */
     async guardar(token, contexto) {
+      revisarVersion_(contexto);
       const desfase = Date.now() - (contexto.horaServidor || Date.now());
       const tope = Date.now() + CONF.HORAS_SIN_CONEXION * 3600000;
       const expira = Math.min((contexto.expiraSinConexion || tope) + desfase, tope);

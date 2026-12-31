@@ -23,7 +23,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.3.14';
+  C.versiones.Recibo = '2.3.16';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS', T_CIERRE = 'RECEPCION_CIERRE';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -543,23 +543,19 @@
     a.textContent = txt;
   }
 
-  /** Unidades por embalaje: Embalajes_Material VALIDADO (Material + embalaje), si no el maestro. */
   /**
-   * Unidades por embalaje que CIGAA conoce: lo aprendido y validado (Embalajes_Material) o CUALQUIER fila del
-   * maestro de ese material con ese embalaje (2.3.14: el maestro puede tener una fila por embalaje).
+   * Unidades por embalaje que CIGAA conoce. 2.3.16 (José, 30-dic): SOLO el maestro, una fila por material + embalaje.
+   * Sin coincidencia queda vacío y el auxiliar las escribe (lo nuevo queda como aviso para el Key User, nunca se sugiere).
    */
   function unidadesConocidas(material, emb) {
-    const v = (rec.embalajes || []).find(x => x.m === material && clave(x.e) === emb);
-    if (v) return v.u;
     const m = (rec.maestro || []).find(x => x.m === material && clave(x.e) === emb && x.uc);
     return m ? m.uc : '';
   }
-  /** Todos los embalajes conocidos del material, para mostrarlos en su tarjeta: «Cubeta mediana de 2 und · Cajas de 2 und». */
+  /** Embalajes del maestro para la tarjeta del material: «Cubeta grande de 4 und · Cajas de 3 und». */
   function embalajesConocidos(material) {
     const l = [], visto = {};
     const poner = (e, u) => { const k = clave(e); if (!e || visto[k]) return; visto[k] = 1; l.push(e.charAt(0).toUpperCase() + e.slice(1).toLowerCase() + (u ? ' de ' + u + ' und' : '')); };
     (rec.maestro || []).filter(x => x.m === material).forEach(x => poner(x.e, x.uc));
-    (rec.embalajes || []).filter(x => x.m === material).forEach(x => poner(x.e, x.u));
     return l;
   }
 

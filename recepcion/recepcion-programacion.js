@@ -1,4 +1,4 @@
-/* CIGAA v2.3.17 · recepcion-programacion.js */
+/* CIGAA v2.4.0 · recepcion-programacion.js */
 /*
  * CIGAA · recepcion/recepcion-programacion.js · Capítulo 2.1: Programación de recepción
  * --------------------------------------------------------------------------------------
@@ -14,7 +14,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.3.17';
+  C.versiones.Recepción = '2.4.0';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -89,7 +89,8 @@
     // con «Actualizando…», y no se puede tocar. Sin conexión se ve lo guardado con su hora.
     if (propio) {
       datos = memo.datos;
-      const viejo = minutos !== 0 && Date.now() - memo.ts >= 10000;
+      // 2.4.0: si la última actualización tiene menos de 30 s, se muestra sin esperar a Google.
+      const viejo = minutos !== 0 && Date.now() - memo.ts >= 30000;
       const consultar = viejo && navigator.onLine && !(op && op.rearmado);
       esperandoGoogle(consultar);
       pintar(consultar ? 'Datos de las ' + datos.hora : 'Actualizado a las ' + datos.hora);

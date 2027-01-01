@@ -1,4 +1,4 @@
-/* CIGAA v2.3.17 · recepcion-recibo.js */
+/* CIGAA v2.4.0 · recepcion-recibo.js */
 /*
  * CIGAA · recepcion/recepcion-recibo.js · Capítulo 2.3: Recibo en ciego (conteo)
  * 2.3 (José, 21-dic): sin Ubicación (todo queda en RECIBO; las alertas de fecha siguen) · el ✓ junto a la
@@ -24,7 +24,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.3.17';
+  C.versiones.Recibo = '2.4.0';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS', T_CIERRE = 'RECEPCION_CIERRE';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];

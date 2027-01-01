@@ -1,4 +1,4 @@
-/* CIGAA v2.3.17 · comun.js */
+/* CIGAA v2.4.0 · comun.js */
 /*
  * CIGAA · comun/comun.js · Núcleo de la app (transversal)
  * --------------------------------------------------------
@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
-  const VERSION_APP = '2.3.17';
+  const VERSION_APP = '2.4.0';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
@@ -118,7 +118,9 @@
       const s = Sesion.actual;
       if (!s) throw new Error('No hay sesión activa.');
       // 2.3.14: «n» guarda el ORDEN en que se crearon (el id es aleatorio y no sirve para ordenar).
-      const item = { id: crypto.randomUUID(), dni: s.dni, tipo: tipo, datos: datos, creado: new Date().toISOString(), n: siguienteN_(), estado: 'PENDIENTE', error: '' };
+      // 2.4.0: cada pendiente recuerda el CEDI donde se hizo; Google lo aplica en ese CEDI aunque después se cambie.
+      const item = { id: crypto.randomUUID(), dni: s.dni, tipo: tipo, datos: datos, creado: new Date().toISOString(), n: siguienteN_(), estado: 'PENDIENTE', error: '',
+        cedi: (s.contexto && s.contexto.cedi) || '' };
       await Almacen.guardar('pendientes', item);
       Interfaz.pintarPendientes();
       return item;
@@ -466,6 +468,11 @@
     /** Guarda la sesión que entregó Google (respuesta de ingreso o de sincronizar). */
     async guardar(token, contexto) {
       revisarVersion_(contexto);
+      // 2.4.0: la lista de CEDI y el último usado quedan en el equipo para la pantalla de ingreso.
+      try {
+        if (Array.isArray(contexto.cedis) && contexto.cedis.length) localStorage.setItem('cigaa_cedis', JSON.stringify(contexto.cedis));
+        if (contexto.cedi) localStorage.setItem('cigaa_cedi', contexto.cedi);
+      } catch (e) { /* sin almacenamiento */ }
       const desfase = Date.now() - (contexto.horaServidor || Date.now());
       const tope = Date.now() + CONF.HORAS_SIN_CONEXION * 3600000;
       const expira = Math.min((contexto.expiraSinConexion || tope) + desfase, tope);
@@ -632,7 +639,15 @@
     const cedi = e.target.value;
     const anterior = Sesion.actual.contexto.cedi;
     conGoogle(llamar => llamar('comunCambiarCedi', Sesion.actual.token, cedi), { texto: 'Cambiando de CEDI…' })
-      .then(async ctx => { await Sesion.actualizarContexto(ctx); Interfaz.armar(); toast('CEDI activo: ' + ctx.nombreCedi); })
+      .then(async ctx => {
+        await Sesion.actualizarContexto(ctx);
+        try { localStorage.setItem('cigaa_cedi', ctx.cedi); } catch (x) { /* */ }
+        Interfaz.armar();
+        // 2.4.0: los pendientes del CEDI anterior siguen viajando por debajo, cada uno a su CEDI.
+        const quedan = await Pendientes.contar();
+        toast('CEDI activo: ' + ctx.nombreCedi + (quedan ? ' · enviando ' + quedan + ' pendiente(s) por debajo' : ''));
+        if (quedan) autoSincronizar();
+      })
       .catch(err => { e.target.value = anterior; manejarError(err); });
   }));
 
@@ -698,7 +713,7 @@
   }
   async function enviarPendientes_(llamar) {
     const items = await Pendientes.lista().catch(() => []);
-    const lote = items.map(p => ({ id: p.id, tipo: p.tipo, datos: p.datos, creado: p.creado }));
+    const lote = items.map(p => ({ id: p.id, tipo: p.tipo, datos: p.datos, creado: p.creado, cedi: p.cedi || '' }));
     // Por la vía directa cada envío va en una dirección web: se parte en tandas pequeñas.
     const tandas = [];
     let actual = [];

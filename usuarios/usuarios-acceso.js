@@ -1,3 +1,4 @@
+/* CIGAA v2.4.0 · usuarios-acceso.js */
 /*
  * CIGAA · usuarios/usuarios-acceso.js · Capítulo 1: ingreso y contraseñas
  * ------------------------------------------------------------------------
@@ -35,7 +36,29 @@
   // ============================================================
   // INGRESO
   // ============================================================
+  // 2.4.0 (José, 31-dic): se ingresa a UN CEDI. La lista sale de Google (Cigaa_Cedis) y queda en el equipo.
+  function leerLocal(clave, defecto) { try { return JSON.parse(localStorage.getItem(clave)) || defecto; } catch (e) { return defecto; } }
+  function pintarCedisIngreso(lista) {
+    const sel = $('ingCedi');
+    const ultimo = localStorage.getItem('cigaa_cedi') || '';
+    if (!lista.length) { sel.innerHTML = '<option value="">' + (navigator.onLine ? 'Cargando CEDI…' : 'Sin conexión') + '</option>'; return; }
+    sel.innerHTML = lista.map(c => '<option value="' + C.esc(c.id) + '">' + C.esc(c.nombre) + '</option>').join('');
+    if (lista.some(c => c.id === ultimo)) sel.value = ultimo;
+  }
+  function cargarCedisIngreso() {
+    pintarCedisIngreso(leerLocal('cigaa_cedis', []));
+    if (!navigator.onLine) return;
+    C.conGoogle(llamar => llamar('usuariosCedisIngreso'), { fondo: true, texto: 'Consultando los CEDI' })
+      .then(r => {
+        if (!r || !r.ok || !Array.isArray(r.cedis)) return;
+        try { localStorage.setItem('cigaa_cedis', JSON.stringify(r.cedis)); } catch (e) { /* */ }
+        pintarCedisIngreso(r.cedis);
+      })
+      .catch(() => { /* con la lista guardada, o Google escoge el único CEDI activo */ });
+  }
+
   function mostrarIngreso(texto, tipo) {
+    cargarCedisIngreso();
     mostrarTarjeta('tarjetaIngreso');
     $('ingClave').value = '';
     C.mensajeEn('msjIngreso', texto || '', tipo);
@@ -50,7 +73,9 @@
     C.mensajeEn('msjIngreso', '');
     const boton = $('btnIngresar');
     ocupado(boton, true, 'Ingresando…');
-    C.conGoogle(llamar => llamar('usuariosIniciarSesion', celular, clave), { texto: 'Verificando sus datos…', sensible: true })
+    const cedi = $('ingCedi').value;
+    if (cedi) { try { localStorage.setItem('cigaa_cedi', cedi); } catch (x) { /* */ } }
+    C.conGoogle(llamar => llamar('usuariosIniciarSesion', celular, clave, cedi), { texto: 'Verificando sus datos…', sensible: true })
       .then(async r => {
         if (!r || !r.ok) return C.mensajeEn('msjIngreso', (r && r.mensaje) || 'No fue posible ingresar.');
         $('ingClave').value = '';
@@ -104,7 +129,7 @@
       const celular = soloNumeros($('recCelular').value), documento = soloNumeros($('recDocumento').value);
       if (!celular || !documento) return C.mensajeEn('msjRecuperar', 'Ingrese su celular y su documento.');
       ocupado(boton, true);
-      C.conGoogle(llamar => llamar('usuariosIniciarRecuperacion', celular, documento), { texto: 'Verificando sus datos…' })
+      C.conGoogle(llamar => llamar('usuariosIniciarRecuperacion', celular, documento, $('ingCedi').value), { texto: 'Verificando sus datos…' })
         .then(r => {
           if (!r || !r.ok) return C.mensajeEn('msjRecuperar', (r && r.mensaje) || 'No fue posible continuar.');
           rec.reto = r.reto;

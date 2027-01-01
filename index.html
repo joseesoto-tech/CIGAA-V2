@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- CIGAA v2.4.0 · index.html -->
 <html lang="es">
 <head>
   <meta charset="utf-8">
@@ -26,7 +27,12 @@
   <!-- Ingreso -->
   <form class="tarjeta" id="tarjetaIngreso" autocomplete="on" novalidate>
     <h1>Iniciar sesión</h1>
-    <p class="sub">Ingrese con su celular y su contraseña.</p>
+    <p class="sub">Ingrese con su CEDI, su celular y su contraseña.</p>
+    <label for="ingCedi">CEDI</label>
+    <div class="campo">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V9l9-6 9 6v12"/><path d="M9 21v-6h6v6"/></svg>
+      <select id="ingCedi" aria-label="CEDI"><option value="">Cargando CEDI…</option></select>
+    </div>
     <label for="ingCelular">Celular</label>
     <div class="campo">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>

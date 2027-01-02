@@ -1,4 +1,4 @@
-/* CIGAA v2.4.0 · recepcion-recibo.js */
+/* CIGAA v2.6.0 · recepcion-recibo.js */
 /*
  * CIGAA · recepcion/recepcion-recibo.js · Capítulo 2.3: Recibo en ciego (conteo)
  * 2.3 (José, 21-dic): sin Ubicación (todo queda en RECIBO; las alertas de fecha siguen) · el ✓ junto a la
@@ -24,7 +24,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recibo = '2.4.0';
+  C.versiones.Recibo = '2.6.0';
 
   const T_CAPTURA = 'RECEPCION_CAPTURA', T_ANULAR = 'RECEPCION_CAPTURA_ANULAR', T_ESTIBAS = 'RECEPCION_ESTIBAS', T_CIERRE = 'RECEPCION_CIERRE';
   const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -363,6 +363,11 @@
   }
 
   function maestroDe(m) { return (rec.maestro || []).find(x => x.m === m) || null; }
+  // 2.6.0 (José, 2-ene): cada recibo es de UNA empresa; en él solo entra producto de esa empresa (el maestro dice de quién es).
+  function principal() { return (rec.config && rec.config.propietarioPrincipal) || 'ALPINA'; }
+  function empresaRecibo() { return (rec.recepcion && rec.recepcion.propietario) || principal(); }
+  function empresaDe(x) { return x ? (x.p || principal()) : null; }
+  function otraEmpresa(m) { const e = empresaDe(maestroDe(m)); return e && e !== empresaRecibo() ? e : ''; }
   function esperadoDe(m) { return (rec.esperados || []).filter(e => e.m === m).reduce((a, e) => a + Number(e.c || 0), 0); }
   function esEsperado(m) { return (rec.esperados || []).some(e => e.m === m); }
 
@@ -375,7 +380,7 @@
     // el material sale UNA sola vez.
     const vistos = {};
     return (rec.maestro || []).filter(x => {
-      if (vistos[x.m]) return false;
+      if (vistos[x.m] || empresaDe(x) !== empresaRecibo()) return false;      // 2.6.0: solo lo de la empresa del recibo
       const ok = digitos ? x.m.indexOf(t.trim()) === 0 : palabras.every(w => clave(x.m + ' ' + x.n + ' ' + (x.f || '')).indexOf(w) !== -1);
       if (ok) vistos[x.m] = 1;
       return ok;
@@ -436,10 +441,19 @@
 
   function elegirMaterial(m, leido) {
     const x = maestroDe(m);
+    const otra = otraEmpresa(m);
+    if (otra) {                                              // 2.6.0: producto de otra empresa: no se cuenta aquí
+      limpiarMaterial();
+      f.otraEmpresa = otra; f.otraMaterial = m + (x ? ' · ' + x.n : '');
+      el('material').value = m;
+      el('resultados').hidden = true; el('cuenta').hidden = true;
+      if (navigator.vibrate) navigator.vibrate([60, 80, 60]);
+      return pintarMaterial();
+    }
     const ajeno = f.ajeno;
     f.material = m; f.codigoLeido = ajeno || leido || m; f.encontrado = !!x; f.descripcion = x ? x.n : '';
     f.esperado = esEsperado(m); f.almac = x ? x.a : ''; f.noAplica = !!(x && x.v === false);
-    f.sinIdentificar = false;
+    f.sinIdentificar = false; f.otraEmpresa = ''; f.otraMaterial = '';
     if (ajeno) {                                             // 2.3.10: elegido por nombre: el código ajeno no se liga
       f.ajeno = ''; f.codigoLeido = leido || m;
       C.Almacen.guardar('recibos', rec).catch(() => {});
@@ -455,7 +469,7 @@
     const t = el('material').value;
     const r = f.reemplaza, cn = f.conteo;
     f.material = ''; f.descripcion = ''; f.codigoLeido = ''; f.encontrado = true; f.esperado = false; f.almac = '';
-    f.codigoAsociado = false; f.sinIdentificar = false; f.ajeno = ''; f.ajenoDigitado = false;
+    f.codigoAsociado = false; f.sinIdentificar = false; f.ajeno = ''; f.ajenoDigitado = false; f.otraEmpresa = ''; f.otraMaterial = '';
     f.reemplaza = r; f.conteo = cn;
     if (mantenerTexto) el('material').value = t;
     el('matcard').hidden = true;
@@ -483,12 +497,19 @@
 
   function pintarMaterial() {
     const card = el('matcard');
-    card.hidden = !(f.material || f.ajeno);
+    card.hidden = !(f.material || f.ajeno || f.otraEmpresa);
     el('noAplicaFila').hidden = !(f.noAplica || f.sinIdentificar);
     el('noAplica').checked = f.noAplica;
     el('loteFila').hidden = !necesitaLote();
-    el('loteFila').querySelector('small').textContent = f.sinIdentificar ? 'LOTE · producto sin identificar (obligatorio)' : 'LOTE · producto no esperado (obligatorio)';
+    el('loteFila').querySelector('small').textContent = f.sinIdentificar ? 'LOTE · producto sin identificar (obligatorio)' :
+      loteDelCedi() ? 'LOTE (obligatorio en el recibo de este CEDI)' : 'LOTE · producto no esperado (obligatorio)';
     if (el('lote').value !== (f.lote || '')) el('lote').value = f.lote || '';
+    if (f.otraEmpresa) {
+      card.className = 'rc-mat mal';
+      card.innerHTML = '<b>Este producto es de ' + esc(f.otraEmpresa) + '</b>' + esc(f.otraMaterial) + '<br>Este recibo es de ' + esc(empresaRecibo()) +
+        ': cuéntelo en el recibo de ' + esc(f.otraEmpresa) + '.';
+      return guardarBorrador();
+    }
     if (f.ajeno) {
       card.className = 'rc-mat mal';
       if (f.ajenoDigitado) {
@@ -635,9 +656,12 @@
   // CONFIRMAR
   // ============================================================
   /** 2.3.9 (José, 23-dic): el producto que no viene en los documentos del remolque lleva lote (no el sin identificar). */
-  function necesitaLote() { return !!f.material && !f.ajeno && (f.sinIdentificar || !esEsperado(f.material)); }
+  function necesitaLote() { return !!f.material && !f.ajeno && (f.sinIdentificar || !esEsperado(f.material) || loteDelCedi()); }
+  /** 2.6.0 (José, 2-ene): el lote depende del CEDI y de la operación: aquí, el recibo (Cigaa_Cedis › Exige_Lote_Recibo). No se pre-llena. */
+  function loteDelCedi() { return !!(rec && rec.config && rec.config.loteRecibo); }
 
   function validar() {
+    if (f.otraEmpresa) return 'Este producto es de ' + f.otraEmpresa + ': cuéntelo en el recibo de ' + f.otraEmpresa + '.';
     if (f.ajeno) return 'El código ' + f.ajeno + ' no está en el maestro: escanee el EAN 770… o márquelo sin identificar.';
     if (f.sinIdentificar && !f.codigoLeido) return 'El producto sin identificar debe tener el código que trae el empaque.';
     if (!f.material) return 'Indique el material (escanee, digite el código o búsquelo por nombre).';
@@ -646,7 +670,7 @@
       if (d === null) return 'Indique la fecha de vencimiento (o «No aplica» si el material no lleva fecha).';
       if (isNaN(d)) return 'La fecha de vencimiento no existe. Revísela.';
     }
-    if (necesitaLote() && !String(f.lote || '').trim()) return f.sinIdentificar ? 'Producto sin identificar: escriba el lote.' : 'Este material no viene en el remolque: escriba el lote.';
+    if (necesitaLote() && !String(f.lote || '').trim()) return f.sinIdentificar ? 'Producto sin identificar: escriba el lote.' : loteDelCedi() ? 'Escriba el lote (obligatorio en el recibo de este CEDI).' : 'Este material no viene en el remolque: escriba el lote.';
     if (num(f.embalajes) > 0 && !f.embalaje) return 'Elija el tipo de embalaje.';
     if (num(f.embalajes) > 0 && !num(f.unidadesEmb)) return 'Indique las unidades por embalaje.';
     if (!(total() > 0)) return 'La cantidad recibida debe ser mayor que cero.';
@@ -1134,13 +1158,16 @@
     if (!caja) return;
     const marcado = caja.querySelector('[data-h="conf"]') && caja.querySelector('[data-h="conf"]').checked;
     const difEmb = d.envases.filter(x => x.estado === 'FALTANTE' || x.estado === 'SOBRANTE').length;
+    const embFal = d.envases.filter(x => x.estado === 'FALTANTE').length, embSob = d.envases.filter(x => x.estado === 'SOBRANTE').length;
     caja.innerHTML = '<h3>Finalizar recibo · ' + esc(rec.recepcion.remolque || '') + '</h3>' +
       (revisionAlDia ? '' : '<p class="rc-rev-al">⏳ Trayendo lo último de Google (conteos y estibas de todos los equipos)…</p>') +
       // 2.3.17 (José, 31-dic): materiales y embalajes por separado, y el resumen cuenta los dos.
       '<p class="rc-rev-res">Materiales: <b class="rc-ok-t">' + d.completos.length + ' completo(s)</b> · <b class="rc-fal-t">' + d.novedades.length + ' con diferencia</b>' +
-      (difEmb ? ' · Embalajes: <b class="rc-fal-t">' + difEmb + ' con diferencia</b>' : '') +
+      // 2.6.0 (José, 2-ene): faltantes y sobrantes de embalaje se distinguen por color, como en la vista del recibo.
+      (difEmb ? ' <span class="rc-env-cuenta">· Embalajes: ' + (embFal ? '<span class="rc-pill fal">▼ ' + embFal + ' faltante' + (embFal > 1 ? 's' : '') + '</span>' : '') +
+        (embSob ? '<span class="rc-pill sob">▲ ' + embSob + ' sobrante' + (embSob > 1 ? 's' : '') + '</span>' : '') + '</span>' : '') +
       (porEnviar ? ' · <b>' + porEnviar + ' por enviar</b>' : '') + '</p>' +
-      (d.novedades.length || difEmb ? '<p class="rc-rev-aviso">Revise: ' + [d.novedades.length ? d.novedades.length + ' diferencia(s) en materiales' : '', difEmb ? difEmb + ' en embalajes' : ''].filter(Boolean).join(' y ') + '.</p>' : '') +
+      (d.novedades.length ? '<p class="rc-rev-aviso">Revise: ' + d.novedades.length + ' diferencia(s) en materiales.</p>' : '') +
       (d.bloqueos.length ? '<div class="rc-bloq"><b>⛔ Esperando validación del líder (' + d.bloqueos.length + ')</b>' +
         d.bloqueos.map(c => '<div>' + esc(c.material === 'SIN IDENTIFICAR' ? 'Sin identificar: ' + (c.descripcion || '') + ' · código ' + (c.codigoLeido || '') + ' · lote ' + (c.lote || '') : c.material + ' (sin maestro)') + ' · ' + fmt(c.total) + ' und</div>').join('') +
         '<small>El líder lo resuelve desde su CIGAA (Programación › Por validar). Esta pantalla se actualiza sola.</small></div>' : '') +
@@ -1154,9 +1181,10 @@
       // 2.3.13 (José, 28-dic): los embalajes con diferencia se deciden como los materiales: se registran
       // (estibas) o se confirma que llegaron así. Sin decidir no se finaliza.
       (d.envases.length ? '<h4>Embalajes</h4>' + d.envases.map(x => {
-        const n = { OK: ['Completo', 'ok'], FALTANTE: ['Faltante', 'fal'], SOBRANTE: ['Sobrante', 'sob'], SIN: ['Sin programar', 'sin'] }[x.estado];
+        const n = { OK: ['✔ Completo', 'ok'], FALTANTE: ['▼ Faltante', 'fal'], SOBRANTE: ['▲ Sobrante', 'sob'], SIN: ['Sin programar', 'sin'] }[x.estado];
         const dif = x.estado === 'FALTANTE' || x.estado === 'SOBRANTE';
-        return '<div class="rc-rev-it rc-env' + (dif ? ' rc-env-dif' : '') + '"><div><b>' + esc(x.tipo) + '</b><small>Recibido: ' + fmt(x.recibido) + '</small></div><span class="rc-chip rc-' + n[1] + '">' + n[0] + '</span>' +
+        // 2.6.0: sin lo programado (recibo en ciego); el color dice si falta (rojo) o sobra (naranja).
+        return '<div class="rc-rev-it rc-env' + (dif ? ' rc-env-dif k-' + n[1] : '') + '"><div><b>' + esc(x.tipo) + '</b><small>Recibido: ' + fmt(x.recibido) + '</small></div><span class="rc-chip rc-' + n[1] + '">' + n[0] + '</span>' +
           (dif ? '<div class="rc-env-dec">' + (/estiba/i.test(x.tipo) ? '<button type="button" class="rc-recontar" data-h="regEst">Registrar estibas</button>' : '') +
             '<label class="rc-check"><input type="checkbox" data-emb-conf="' + esc(x.tipo) + '"' + (embConf[x.tipo] ? ' checked' : '') + '> Confirmo: ' + (x.estado === 'FALTANTE' ? 'no llegaron más' : 'llegaron de más') + '</label></div>' : '') + '</div>';
       }).join('') : '') +

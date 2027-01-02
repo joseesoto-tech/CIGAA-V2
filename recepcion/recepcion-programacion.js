@@ -1,4 +1,4 @@
-/* CIGAA v2.4.0 · recepcion-programacion.js */
+/* CIGAA v2.6.0 · recepcion-programacion.js */
 /*
  * CIGAA · recepcion/recepcion-programacion.js · Capítulo 2.1: Programación de recepción
  * --------------------------------------------------------------------------------------
@@ -14,7 +14,7 @@
   'use strict';
   const C = window.CIGAA;
   const esc = C.esc;
-  C.versiones.Recepción = '2.4.0';
+  C.versiones.Recepción = '2.6.0';
 
   const ETIQUETAS = [
     { id: 'ESPERA', titulo: 'En espera', texto: 'Pendientes por descargar', clase: 'espera' },
@@ -248,12 +248,17 @@
     // 2.2b-2: el líder puede reabrir un recibido o reversar un recibo (abierto o recibido), con motivo.
     const gestion = r => datos.puedeAnularOtros && (r.idRecibido || (r.recibo && r.recibo.id))
       ? '<button type="button" class="rec-gestion" data-gestion="' + esc(r.clave) + '">' + (r.estado === 'RECIBIDO' ? 'Reabrir o reversar' : 'Reversar recibo') + '</button>' : '';
-    const boton = r => (!puede || r.estado === 'RECIBIDO' ? '' :
+    const boton = r => (!puede || r.estado === 'RECIBIDO' || (r.propietarioMixto && r.estado === 'ESPERA') ? '' :
       '<button type="button" class="rec-bt" data-recibir="' + esc(r.clave) + '">' + (r.estado === 'RECIBO' ? 'Continuar' : 'Recibir') + '</button>') + gestion(r);
     const docs = r => r.remisiones.length + (r.remisiones.length === 1 ? ' remisión' : ' remisiones') + ' · ' + r.documentos.length + (r.documentos.length === 1 ? ' documento' : ' documentos');
     const hoy = r => (r.entrega > 1 ? '<span class="rec-entrega">' + r.entrega + '.ª entrega</span>' : '') + (r.hoy ? '<span class="rec-hoy">HOY</span>' : '');
     // 2.3.12: aviso de la tarjeta (líneas copiadas que decían «Recibido», documentos ya recibidos en otro remolque).
-    const aviso = r => r.aviso ? '<div class="rec-aviso-l">⚠ ' + esc(r.aviso) + '</div>' : '';
+    const aviso = r => (r.aviso ? '<div class="rec-aviso-l">⚠ ' + esc(r.aviso) + '</div>' : '') +
+      // 2.6.0: documento con materiales de dos empresas: no se puede recibir hasta corregir la hoja o el maestro.
+      (r.propietarioMixto ? '<div class="rec-aviso-l">⚠ El documento trae materiales de ' + esc(r.propietarioMixto.join(' y ')) + ': revise Productos_esperados o el maestro antes de recibir.</div>' : '');
+    // 2.6.0 (José, 2-ene): con varias empresas en el CEDI, cada tarjeta dice de cuál es (un remolque mixto son dos recibos).
+    const variasEmpresas = !!(base && base.config && base.config.variasEmpresas);
+    const empresa = r => variasEmpresas && r.propietario ? '<span class="rec-emp' + (r.principal ? '' : ' otra') + '">' + esc(r.propietarioMixto ? 'REVISAR' : r.propietario) + '</span>' : '';
     const ubic = r => '<span class="rec-chip rec-c-' + r.grupoUbicacion + '">' + esc(r.observacion || NOMBRE_GRUPO[r.grupoUbicacion]) + '</span>';
     const est = r => '<span class="rec-est"><span class="rec-chip rec-c-' + r.estado + '">' + NOMBRE_ESTADO[r.estado] + '</span>' +
       (r.porConfirmar ? '<small class="rec-conf">por confirmar</small>' : '') + '</span>';
@@ -261,14 +266,14 @@
     const avance = r => r.estado === 'RECIBO' && r.recibo && r.recibo.avanceUnidades != null
       ? '<div class="rec-av"><span>' + String(r.recibo.avanceUnidades).replace('.', ',') + ' % de las unidades</span><i style="width:' + Math.min(100, r.recibo.avanceUnidades) + '%"></i></div>' : '';
     el('filas').innerHTML = lista.map(r => '<tr>' +
-      '<td><b>' + esc(r.remolque || 'Sin remolque') + '</b>' + hoy(r) + '<small>' + esc([r.placa, String(r.conductor || '').split('/').pop()].filter(Boolean).join(' · ')) + '</small></td>' +
+      '<td><b>' + esc(r.remolque || 'Sin remolque') + '</b>' + empresa(r) + hoy(r) + '<small>' + esc([r.placa, String(r.conductor || '').split('/').pop()].filter(Boolean).join(' · ')) + '</small></td>' +
       '<td><b>' + docs(r) + '</b><small>' + esc(r.remisiones.join(' · ')) + '</small>' + trae(r) + aviso(r) + '</td>' +
       '<td>' + esc([r.centro, r.suministrador].filter(Boolean).join(' ')) + '</td>' +
       '<td>' + esc(r.tipoAlmacenamiento) + '</td>' +
       '<td>' + esc(r.llegada) + '</td>' +
       '<td>' + ubic(r) + '</td><td>' + est(r) + avance(r) + '</td><td style="text-align:right">' + boton(r) + '</td></tr>').join('');
     el('lista').innerHTML = lista.map(r => '<div class="rec-card">' +
-      '<div class="rec-f"><b>Remolque ' + esc(r.remolque || '—') + hoy(r) + '</b>' + (r.estado === 'ESPERA' ? ubic(r) : est(r)) + '</div>' +
+      '<div class="rec-f"><b>Remolque ' + esc(r.remolque || '—') + empresa(r) + hoy(r) + '</b>' + (r.estado === 'ESPERA' ? ubic(r) : est(r)) + '</div>' +
       '<div class="rec-det">' + docs(r) + '<br>' + esc([r.suministrador, r.tipoAlmacenamiento, r.llegada ? 'Llegada ' + r.llegada : ''].filter(Boolean).join(' · ')) + '</div>' +
       avance(r) + trae(r) + aviso(r) + boton(r) + '</div>').join('');
     if (!lista.length) mostrarVacio(datos.remolques.length ? 'No hay remolques con esos filtros.' : 'No hay pedidos programados.');
@@ -583,7 +588,8 @@
   function datosRecepcion(r) {
     return {
       clave: r.clave, remolque: r.remolque, placa: r.placa, remisiones: r.remisiones, documentos: r.documentos,
-      suministrador: r.suministrador, tipoAlmacenamiento: r.tipoAlmacenamiento, envasesEsperados: r.envases
+      suministrador: r.suministrador, tipoAlmacenamiento: r.tipoAlmacenamiento, envasesEsperados: r.envases,
+      propietario: r.propietario || ''           // 2.6.0: el recibo es de una sola empresa
     };
   }
 

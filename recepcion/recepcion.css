@@ -1,4 +1,4 @@
-/* CIGAA v2.4.0 · recepcion.css */
+/* CIGAA v2.6.0 · recepcion.css */
 /* CIGAA · recepcion/recepcion.css · Capítulo 2: Recepción (prefijo rec-) */
 .rec-cab { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .rec-cab h2 { margin: 0; font-size: 18px; }
@@ -257,6 +257,9 @@ td .rec-gestion { width: auto; display: inline-block; margin: 4px 0 0 6px; paddi
 
 /* 2.3.12: tarjetas por línea (remolque + remisión + documento) */
 .rec-entrega{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:10px;background:#E8F1FA;color:#005A96;font-size:11px;font-weight:bold}
+/* 2.6.0: empresa del recibo (solo si el CEDI tiene varias). La principal en azul; las demás en verde oscuro. */
+.rec-emp{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:10px;background:#0072BC;color:#fff;font-size:11px;font-weight:bold;letter-spacing:.3px}
+.rec-emp.otra{background:#16834A}
 .rec-aviso-l{margin:6px 0;padding:6px 8px;border-radius:6px;background:#FFF8E5;border:1px solid #E5A000;color:#7A5600;font-size:12px}
 
 /* ===== 2.3.13 (José, 28-dic): conteo más claro sin agregar ruido ===== */
@@ -301,6 +304,16 @@ td .rec-gestion { width: auto; display: inline-block; margin: 4px 0 0 6px; paddi
 .rc-deshacer.k-ok i, .rc-deshacer.k-fal i, .rc-deshacer.k-sob i { background: rgba(255,255,255,.7); }
 /* Revisión: embalajes con diferencia */
 .rc-env-dif { background: #FDF5F4; border-left: 4px solid #C0392B; padding-left: 8px; padding-right: 6px; border-radius: 6px; }
+/* 2.6.0 (José, 2-ene): faltante y sobrante de embalaje con los colores de la vista del recibo (sin lo programado: recibo en ciego). */
+.rc-env-dif.k-fal { background: #FBEAE8; border-left: 6px solid #C0392B; border-radius: 0; margin-bottom: 8px; }
+.rc-env-dif.k-sob { background: #FDEBDD; border-left: 6px solid #E07B12; border-radius: 0; margin-bottom: 8px; }
+.rc-env-dif.k-fal .rc-chip, .rc-env-dif.k-sob .rc-chip { color: #fff; font-size: 12px; padding: 4px 10px; text-transform: uppercase; letter-spacing: .3px; }
+.rc-env-dif.k-fal .rc-chip { background: #C0392B; }
+.rc-env-dif.k-sob .rc-chip { background: #E07B12; }
+.rc-env-dif.k-fal .rc-check { color: #C0392B; font-weight: 700; }
+.rc-env-dif.k-sob .rc-check { color: #B4530A; font-weight: 700; }
+.rc-pill { display: inline-block; margin-left: 4px; padding: 2px 9px; border-radius: 99px; color: #fff; font-size: 12px; font-weight: 700; }
+.rc-pill.fal { background: #C0392B; } .rc-pill.sob { background: #E07B12; }
 .rc-env-dec { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 .rc-env-dec .rc-check { margin: 0; }
 

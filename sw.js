@@ -1,10 +1,10 @@
-/* CIGAA v2.4.0 · sw.js */
+/* CIGAA v2.6.0 · sw.js */
 /*
  * CIGAA · sw.js · Funcionamiento sin internet
  * Primero intenta traer la versión más nueva desde internet; si no hay conexión,
  * usa la copia guardada en el dispositivo. Al publicar una versión nueva, cambie VERSION.
  */
-const VERSION = 'cigaa-2.4.0';
+const VERSION = 'cigaa-2.6.0';
 const ARCHIVOS = [
   './', 'index.html', 'manifest.webmanifest',
   'comun/config.js', 'comun/comun.css', 'comun/comun.js',

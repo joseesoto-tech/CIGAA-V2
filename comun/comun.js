@@ -1,4 +1,4 @@
-/* CIGAA v2.4.0 · comun.js */
+/* CIGAA v2.6.0 · comun.js */
 /*
  * CIGAA · comun/comun.js · Núcleo de la app (transversal)
  * --------------------------------------------------------
@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const CONF = window.CIGAA_CONFIG;
-  const VERSION_APP = '2.4.0';
+  const VERSION_APP = '2.6.0';
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const ORIGEN_PUERTA = new RegExp(CONF.ORIGEN_PUERTA);
